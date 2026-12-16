@@ -136,3 +136,91 @@ func TestDailyStatsAndClient(t *testing.T) {
 		t.Fatalf("empty stats = %+v", empty)
 	}
 }
+
+// TestMarkRecoveryCodeUsedSingleUse ensures a recovery code can be consumed
+// only once; the second conditional update affects 0 rows (review S1).
+func TestMarkRecoveryCodeUsedSingleUse(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	if err := st.ReplaceRecoveryCodes("u1", []string{"hash-a"}); err != nil {
+		t.Fatalf("ReplaceRecoveryCodes: %v", err)
+	}
+	rc, err := st.FindUnusedRecoveryCode("u1", "hash-a")
+	if err != nil || rc == nil {
+		t.Fatalf("FindUnusedRecoveryCode = %+v err=%v", rc, err)
+	}
+	n1, err := st.MarkRecoveryCodeUsed(rc.ID, 100)
+	if err != nil || n1 != 1 {
+		t.Fatalf("first Mark = %d err=%v, want 1", n1, err)
+	}
+	n2, err := st.MarkRecoveryCodeUsed(rc.ID, 200)
+	if err != nil || n2 != 0 {
+		t.Fatalf("second Mark = %d err=%v, want 0", n2, err)
+	}
+	if again, _ := st.FindUnusedRecoveryCode("u1", "hash-a"); again != nil {
+		t.Fatalf("used code should no longer be returned")
+	}
+}
+
+// TestMarkPasswordResetUsedSingleUse mirrors S2 for reset tokens.
+func TestMarkPasswordResetUsedSingleUse(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	if err := st.CreatePasswordReset(PasswordReset{
+		UserID: "u1", TokenHash: "th", CreatedAt: 1, ExpiresAt: 1 << 62,
+	}); err != nil {
+		t.Fatalf("CreatePasswordReset: %v", err)
+	}
+	r, err := st.GetPasswordResetByTokenHash("th")
+	if err != nil || r == nil {
+		t.Fatalf("GetPasswordResetByTokenHash = %+v err=%v", r, err)
+	}
+	n1, err := st.MarkPasswordResetUsed(r.ID, 100)
+	if err != nil || n1 != 1 {
+		t.Fatalf("first Mark = %d err=%v, want 1", n1, err)
+	}
+	n2, err := st.MarkPasswordResetUsed(r.ID, 200)
+	if err != nil || n2 != 0 {
+		t.Fatalf("second Mark = %d err=%v, want 0", n2, err)
+	}
+}
+
+// TestDailyAttemptPruneFailed verifies failed attempts are bounded while
+// passing attempts are retained (review S4).
+func TestDailyAttemptPruneFailed(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	for i := 0; i < 5; i++ {
+		if err := st.AddDailyAttempt(DailyAttempt{Day: "d", ClientID: "c", Passed: false, CreatedAt: int64(i)}); err != nil {
+			t.Fatalf("add failed: %v", err)
+		}
+	}
+	if err := st.AddDailyAttempt(DailyAttempt{Day: "d", ClientID: "c", Passed: true, CommandCount: 1, CreatedAt: 99}); err != nil {
+		t.Fatalf("add passed: %v", err)
+	}
+	if err := st.pruneDailyAttempts(3); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	var failed, passed int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM daily_attempts WHERE passed=0`).Scan(&failed); err != nil {
+		t.Fatalf("count failed: %v", err)
+	}
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM daily_attempts WHERE passed=1`).Scan(&passed); err != nil {
+		t.Fatalf("count passed: %v", err)
+	}
+	if failed != 3 {
+		t.Fatalf("failed attempts after prune = %d, want 3", failed)
+	}
+	if passed != 1 {
+		t.Fatalf("passed attempts must be preserved, got %d", passed)
+	}
+}

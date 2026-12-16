@@ -14,10 +14,21 @@ const SERVER_DIR = path.resolve(process.cwd(), "../server");
 const SERVER_EXE =
   process.env.TURTLEDRAW_SERVER_EXE || path.join(SERVER_DIR, "bin", "turtledraw.exe");
 
+// Derive the port from BASE_URL (e.g. the QA worker's :18091) so this test
+// stops/restarts the SAME server the rest of the suite talks to. Falls back to
+// the historical :18088. DATA_DIR is configurable so we never touch another
+// worker's database.
+const QA_PORT =
+  process.env.QA_PORT ||
+  (process.env.BASE_URL ? new URL(process.env.BASE_URL).port : "") ||
+  "18088";
+const QA_DATA_DIR = process.env.QA_DATA_DIR || "./tmp-e2e-data";
+const QA_TRUST_PROXY = process.env.TRUST_PROXY || "0";
+
 function findServerPid(): number | null {
   const out = execSync("netstat -ano", { encoding: "utf8" });
   for (const line of out.split(/\r?\n/)) {
-    if (line.includes(":18088") && /LISTENING/i.test(line)) {
+    if (line.includes(`:${QA_PORT}`) && /LISTENING/i.test(line)) {
       const parts = line.trim().split(/\s+/);
       const pid = Number(parts[parts.length - 1]);
       if (pid > 0) return pid;
@@ -31,10 +42,11 @@ function startServer() {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
-      ADDR: ":18088",
-      DATA_DIR: "./tmp-e2e-data",
+      ADDR: `:${QA_PORT}`,
+      DATA_DIR: QA_DATA_DIR,
       WEB_DIR: "../web/dist",
       GAME_TICK_MS: "100",
+      TRUST_PROXY: QA_TRUST_PROXY,
     },
     detached: true,
     stdio: "ignore",
@@ -129,7 +141,7 @@ test.describe("边界情况", () => {
 
     // Deterministically drop every live socket by stopping our own QA server.
     const pid = findServerPid();
-    expect(pid, "测试服务器应在 18088 上运行").toBeTruthy();
+    expect(pid, `测试服务器应在 :${QA_PORT} 上运行`).toBeTruthy();
     try {
       if (pid) execSync(`taskkill /F /PID ${pid}`, { stdio: "ignore" });
       // The client should surface its reconnecting banner as the socket closes.

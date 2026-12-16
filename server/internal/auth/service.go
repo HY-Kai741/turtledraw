@@ -3,6 +3,7 @@ package auth
 import (
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"turtledraw/internal/store"
@@ -25,6 +26,9 @@ type Config struct {
 // Service implements the account flows described in docs/auth-design.md. It is
 // the single place that combines the store with the crypto/validation helpers.
 type Service struct {
+	// mailWG tracks in-flight asynchronous mail sends so tests can wait for
+	// them (see WaitMails). It is otherwise invisible to callers.
+	mailWG    sync.WaitGroup
 	cfg       Config
 	dummyHash string
 }
@@ -61,6 +65,28 @@ func (s *Service) SMTPEnabled() bool { return s.cfg.Mailer != nil }
 
 // SessionTTL is the session lifetime.
 func (s *Service) SessionTTL() time.Duration { return s.cfg.SessionTTL }
+
+// WaitMails blocks until all asynchronous password-reset mails dispatched so far
+// have finished sending. Intended for tests; harmless in production.
+func (s *Service) WaitMails() { s.mailWG.Wait() }
+
+// AllowIP applies a fixed-window per-IP rate limit for otherwise unauthenticated
+// endpoints (daily submit, room create/join). Returns (allowed,
+// retryAfterSeconds).
+func (s *Service) AllowIP(key string, limit int, period time.Duration) (bool, int) {
+	ok, retry := s.cfg.Limiter.Allow(key, limit, period)
+	if ok {
+		return true, 0
+	}
+	secs := int(retry / time.Second)
+	if retry%time.Second != 0 {
+		secs++
+	}
+	if secs < 1 {
+		secs = 1
+	}
+	return false, secs
+}
 
 // --- error helpers ---
 
@@ -382,10 +408,12 @@ func (s *Service) verifySecondFactor(user *store.User, code, ip, ua string) bool
 			}
 		}
 	}
-	// Try as a recovery code (case-insensitive, hyphens optional).
+	// Try as a recovery code (case-insensitive, hyphens optional). Consume it
+	// atomically and require exactly one affected row so a concurrent request
+	// cannot spend the same code twice (S1).
 	rc, err := s.cfg.Store.FindUnusedRecoveryCode(user.ID, HashRecoveryCode(code))
 	if err == nil && rc != nil {
-		if uerr := s.cfg.Store.MarkRecoveryCodeUsed(rc.ID, s.nowMs()); uerr == nil {
+		if n, uerr := s.cfg.Store.MarkRecoveryCodeUsed(rc.ID, s.nowMs()); uerr == nil && n == 1 {
 			s.audit(user.ID, "recovery_code_used", ip, ua, "")
 			return true
 		}
@@ -746,10 +774,16 @@ func (s *Service) Forgot(email, ip, ua string) {
 	s.audit(user.ID, "password_reset_request", ip, ua, "")
 	msg := ResetMessage(s.cfg.PublicBaseURL, token)
 	msg.To = user.Email
-	if err := s.cfg.Mailer.Send(msg); err != nil {
-		// Never log the token; just the failure.
-		s.cfg.Logger.Error("forgot: send mail failed", "err", err)
-	}
+	// Send asynchronously so the HTTP response time does not depend on whether
+	// the address is registered (avoids timing-based enumeration, S3). Failures
+	// are logged without the token.
+	s.mailWG.Add(1)
+	go func(m Message) {
+		defer s.mailWG.Done()
+		if err := s.cfg.Mailer.Send(m); err != nil {
+			s.cfg.Logger.Error("forgot: send mail failed", "err", err)
+		}
+	}(msg)
 }
 
 // Reset consumes a reset token and sets a new password, revoking all sessions.
@@ -777,6 +811,12 @@ func (s *Service) Reset(token, newPassword, ip, ua string) error {
 	if err := ValidatePassword(newPassword, user.Username); err != nil {
 		return weakErr(err)
 	}
+	// Atomically consume the token BEFORE changing the password (S2). If a
+	// concurrent request already used it, rows==0 and we abort without touching
+	// the account, so exactly one reset can ever succeed per token.
+	if n, cerr := s.cfg.Store.MarkPasswordResetUsed(r.ID, s.nowMs()); cerr != nil || n != 1 {
+		return ErrResetTokenInvalid
+	}
 	hash, err := HashPassword(newPassword, s.cfg.Argon2)
 	if err != nil {
 		return err
@@ -787,7 +827,6 @@ func (s *Service) Reset(token, newPassword, ip, ua string) error {
 	if _, err := s.cfg.Store.RevokeSessionsByUser(user.ID, "", s.nowMs()); err != nil {
 		return err
 	}
-	_ = s.cfg.Store.MarkPasswordResetUsed(r.ID, s.nowMs())
 	_ = s.cfg.Store.DeletePasswordResetsByUser(user.ID)
 	s.audit(user.ID, "password_reset", ip, ua, "")
 	return nil

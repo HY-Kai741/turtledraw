@@ -178,3 +178,62 @@ func TestServiceChangePasswordRevokesOthers(t *testing.T) {
 		t.Fatalf("new password login: %v", err)
 	}
 }
+
+// blockingMailer blocks inside Send until released, so we can prove Forgot does
+// not wait for SMTP delivery (review S3: async send avoids timing enumeration).
+type blockingMailer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingMailer) Send(Message) error {
+	close(b.started)
+	<-b.release
+	return nil
+}
+
+func TestForgotMailIsAsync(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	defer st.Close()
+	clk := &fakeClock{t: time.Unix(1_700_000_000, 0)}
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	ciph, err := NewSecretCipher(key)
+	if err != nil {
+		t.Fatalf("cipher: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
+	bm := &blockingMailer{started: make(chan struct{}), release: make(chan struct{})}
+	svc := NewService(Config{
+		Store: st, Argon2: TestArgon2Params, Limiter: NewLimiter(clk.Now), Cipher: ciph,
+		Mailer: bm, PublicBaseURL: "http://example.com", RegistrationEnabled: true,
+		SessionTTL: time.Hour, Now: clk.Now, Logger: logger,
+	})
+	if _, _, err := svc.Register("mailer", "mailer@example.com", "Tr0ub4dor&3xyz", "1.1.1.1", "ua"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		svc.Forgot("mailer@example.com", "1.1.1.1", "ua")
+		close(done)
+	}()
+	select {
+	case <-done:
+		// Good: Forgot returned while Send was still blocked.
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Forgot blocked on SMTP send; mail must be asynchronous")
+	}
+	select {
+	case <-bm.started:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("mail send never started")
+	}
+	close(bm.release)
+	svc.WaitMails()
+}

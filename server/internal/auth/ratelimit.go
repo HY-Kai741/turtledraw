@@ -149,4 +149,13 @@ const (
 	ResetPerIPWindow     = 15 * time.Minute
 	SensitiveThreshold   = 5
 	SensitiveLockWindow  = 15 * time.Minute
+
+	// Unauthenticated but resource-creating endpoints (S4). Room create/join is
+	// 60/min per IP: generous enough for a single-IP self-host / CI burst that
+	// legitimately opens several rooms, while still bounding sustained abuse to
+	// about one operation per second.
+	DailySubmitPerIPLimit  = 30
+	DailySubmitPerIPWindow = time.Minute
+	RoomPerIPLimit         = 60
+	RoomPerIPWindow        = time.Minute
 )

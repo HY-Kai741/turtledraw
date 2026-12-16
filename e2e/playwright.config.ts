@@ -25,6 +25,17 @@ export default defineConfig({
     navigationTimeout: 25_000,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
+    // Disable browser extensions in the test profile. Third-party security
+    // suites (e.g. Kaspersky) inject content scripts into every page, which
+    // both pollutes console-error assertions and can trip our strict CSP. The
+    // app itself is unaffected — this only keeps the automation profile clean.
+    launchOptions: {
+      args: [
+        "--disable-extensions",
+        "--disable-component-extensions-with-background-pages",
+        "--disable-default-apps",
+      ],
+    },
   },
   outputDir: "test-results",
 });

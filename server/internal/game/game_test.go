@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"turtledraw/internal/content"
+	"turtledraw/internal/store"
 )
 
 // --- test helpers ---
@@ -883,7 +884,7 @@ func TestSingleCharHintBroadcastNeverLeaks(t *testing.T) {
 		rm.round.word = content.Word{Text: "猫", Category: "动物", Difficulty: 1}
 		rm.round.hint = ""
 	})
-	drainAll(gc) // discard anything queued so far
+	drainAll(gc)                         // discard anything queued so far
 	clk.Advance(8000 * time.Millisecond) // 80% of the 10s test round
 	m.TickOnce()
 
@@ -911,5 +912,57 @@ func TestSingleCharHintBroadcastNeverLeaks(t *testing.T) {
 	}
 	if !foundHint {
 		t.Fatalf("expected a hint-bearing state broadcast at 80%%")
+	}
+}
+
+// capRecorder captures results written at game over.
+type capRecorder struct{ results []store.GameResult }
+
+func (c *capRecorder) SaveGallery(store.GalleryItem) error { return nil }
+func (c *capRecorder) SaveGameResults(r []store.GameResult) error {
+	c.results = append(c.results, r...)
+	return nil
+}
+
+// TestSameUserMultipleSeatsWritesOneResult verifies that a single account
+// occupying two seats yields exactly one game_result (its best rank), so
+// GamesPlayed/Wins cannot be inflated (review S5).
+func TestSameUserMultipleSeatsWritesOneResult(t *testing.T) {
+	rec := &capRecorder{}
+	m := New(Options{RoundDuration: 10 * time.Second}, rec, testLogger())
+	same := "user-1"
+	third := "user-2"
+	res, err := m.CreateRoom("主", same)
+	if err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	if _, err := m.JoinRoom(res.Code, "副", same); err != nil { // same account, second seat
+		t.Fatalf("JoinRoom same user: %v", err)
+	}
+	if _, err := m.JoinRoom(res.Code, "敌", third); err != nil {
+		t.Fatalf("JoinRoom third: %v", err)
+	}
+	withRoom(t, m, res.Code, func(rm *room) {
+		// Distinct scores so rank order is deterministic.
+		rm.players[0].score = 100 // host (same)
+		rm.players[1].score = 50  // second seat (same)
+		rm.players[2].score = 20  // third
+		rm.totalRounds = len(rm.players)
+		rm.writeResultsLocked()
+	})
+	if len(rec.results) != 2 {
+		t.Fatalf("expected 2 results (one per account), got %d: %+v", len(rec.results), rec.results)
+	}
+	var sameCount int
+	for _, r := range rec.results {
+		if r.UserID == same {
+			sameCount++
+			if r.Rank != 1 || r.Score != 100 {
+				t.Fatalf("same-user result should be best seat (rank1 score100), got %+v", r)
+			}
+		}
+	}
+	if sameCount != 1 {
+		t.Fatalf("account with two seats should have exactly 1 result, got %d", sameCount)
 	}
 }

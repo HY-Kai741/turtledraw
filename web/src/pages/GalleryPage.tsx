@@ -30,6 +30,12 @@ import type { GalleryItem } from "@/lib/types";
 
 const PAGE_SIZE = 12;
 
+/** Public signature for a work. Deleted accounts have drawerName cleared to ""
+ * for anonymisation, so fall back to 匿名 rather than showing a blank. */
+function authorName(name: string): string {
+  return (name ?? "").trim() || "匿名";
+}
+
 export function GalleryPage() {
   useDocumentTitle("作品墙");
   const navigate = useNavigate();
@@ -164,7 +170,7 @@ function GalleryCard({ item, onClick }: { item: GalleryItem; onClick: () => void
         </div>
       }
       title={item.word}
-      subtitle={`${item.category} · ${item.drawerName}`}
+      subtitle={`${item.category} · ${authorName(item.drawerName)}`}
       meta={
         <>
           <span className="inline-flex items-center gap-1">
@@ -199,7 +205,7 @@ function GalleryDetail({
 
   const share = async () => {
     if (!item) return;
-    const text = `龟画 · 作品「${item.word}」\n由 ${item.drawerName} 用 ${item.commandCount} 条指令画出。\n来 龟画 用代码画画 → /gallery`;
+    const text = `龟画 · 作品「${item.word}」\n由 ${authorName(item.drawerName)} 用 ${item.commandCount} 条指令画出。\n来 龟画 用代码画画 → /gallery`;
     const ok = await copyText(text);
     onToast(ok ? "分享文案已复制" : "复制失败", ok ? "success" : "error");
   };
@@ -232,7 +238,7 @@ function GalleryDetail({
           <div className="flex min-w-0 flex-1 flex-col gap-3">
             <div className="flex flex-col gap-1 text-[13px] text-mist/60">
               <span>
-                作者 <span className="font-bold text-mist/85">{item.drawerName}</span>
+                作者 <span className="font-bold text-mist/85">{authorName(item.drawerName)}</span>
               </span>
               <span>
                 类别 <span className="text-mist/80">{item.category}</span>

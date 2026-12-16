@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
+import { collectErrors } from "./_helpers";
 
 interface RawProblem {
   title: string;
@@ -19,11 +20,7 @@ test.describe("每日一题", () => {
   test("加载 → 错误程序未通过且不泄露 → 参考指令提交通过 → 星级/参考答案/统计 → 刷新仍 youPassed", async ({
     page,
   }) => {
-    const errors: string[] = [];
-    page.on("console", (m) => {
-      if (m.type() === "error") errors.push(m.text());
-    });
-    page.on("pageerror", (e) => errors.push("pageerror: " + String(e)));
+    const errors = collectErrors(page);
 
     await page.goto("/daily");
     const h1 = page.getByRole("heading", { level: 1 });

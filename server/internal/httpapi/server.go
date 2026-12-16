@@ -143,6 +143,22 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return dec.Decode(dst)
 }
 
+// rateLimit enforces a per-IP fixed-window limit for otherwise unauthenticated
+// endpoints. It writes a 429 (with Retry-After) and returns false when the
+// caller should stop. When auth is not wired (legacy tests) it is a no-op.
+func (s *Server) rateLimit(w http.ResponseWriter, r *http.Request, key string, limit int, period time.Duration) bool {
+	if s.auth == nil {
+		return true
+	}
+	ok, retry := s.auth.AllowIP(key, limit, period)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "操作过于频繁，请 "+strconv.Itoa(retry)+" 秒后再试。")
+	return false
+}
+
 // --- handlers ---
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +193,9 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
+	if !s.rateLimit(w, r, "rooms_ip:"+s.clientIP(r), auth.RoomPerIPLimit, auth.RoomPerIPWindow) {
+		return
+	}
 	var body struct {
 		Nickname string `json:"nickname"`
 	}
@@ -194,6 +213,9 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJoinRoom(w http.ResponseWriter, r *http.Request) {
+	if !s.rateLimit(w, r, "rooms_ip:"+s.clientIP(r), auth.RoomPerIPLimit, auth.RoomPerIPWindow) {
+		return
+	}
 	code := r.PathValue("code")
 	var body struct {
 		Nickname string `json:"nickname"`
@@ -310,6 +332,9 @@ func (s *Server) handleDailyGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDailySubmit(w http.ResponseWriter, r *http.Request) {
+	if !s.rateLimit(w, r, "daily_submit_ip:"+s.clientIP(r), auth.DailySubmitPerIPLimit, auth.DailySubmitPerIPWindow) {
+		return
+	}
 	var body struct {
 		Date     string `json:"date"`
 		ClientID string `json:"clientId"`

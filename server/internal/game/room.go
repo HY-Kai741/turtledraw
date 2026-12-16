@@ -461,10 +461,16 @@ func (rm *room) writeResultsLocked() {
 	}
 	now := rm.mgr.nowMs()
 	results := make([]store.GameResult, 0, len(ordered))
+	// One result per account per game (docs/auth-design.md §8). If the same
+	// userID occupies more than one seat, keep only their best rank (ordered is
+	// score-descending, so the first seat we see is the best) to prevent
+	// inflating GamesPlayed / GamesWon by joining twice (S5).
+	seenUser := make(map[string]bool)
 	for i, p := range ordered {
-		if p.userID == "" {
+		if p.userID == "" || seenUser[p.userID] {
 			continue
 		}
+		seenUser[p.userID] = true
 		results = append(results, store.GameResult{
 			UserID:      p.userID,
 			RoomCode:    rm.code,

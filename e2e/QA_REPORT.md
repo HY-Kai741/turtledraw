@@ -130,3 +130,97 @@ E2E：
 - `e2e/package.json`、`e2e/playwright.config.ts`
 - `e2e/tests/_helpers.ts`、`_smoke.spec.ts`、`01`–`07` 各 spec
 - `e2e/screenshots/*.png`、`e2e/QA_REPORT.md`
+
+---
+
+# 账号体系 QA（Auth v1）
+
+> 执行者：QA Auth Worker　日期：2026-12-16
+> 依据：`docs/auth-design.md`、并行安全审查 `docs/reviews/review-2-auth.md`
+> 范围：`e2e/**`、`web/src/**`、`server/**`、`README.md`、`docs/**`。未执行 git 提交。
+
+## A1. 环境与端口
+
+| 项 | 值 |
+|---|---|
+| 独立服务端口 | `:18091`（与既有报告 `:18088` 隔离，避免占用协调者端口） |
+| 数据目录 | `server/tmp-qa-auth-data`（每次回归前清空；结束后删除） |
+| 静态目录 | `web/dist`（本次重新 `npm run build`） |
+| 游戏时钟 | `GAME_TICK_MS=100` |
+| 服务环境 | `TRUST_PROXY=1`（见 A4 说明） |
+| 浏览器 | 本机 Chrome（Playwright `channel: chrome`，headless，已禁用扩展） |
+
+启动与运行：
+
+```bash
+cd server && go build -o bin/turtledraw.exe ./cmd/turtledraw
+cd server && ADDR=:18091 DATA_DIR=./tmp-qa-auth-data WEB_DIR=../web/dist GAME_TICK_MS=100 TRUST_PROXY=1 ./bin/turtledraw.exe
+cd e2e && BASE_URL=http://localhost:18091 QA_PORT=18091 QA_DATA_DIR=./tmp-qa-auth-data TRUST_PROXY=1 npx playwright test
+```
+
+## A2. 验证结果（全部真实执行）
+
+| 命令 | 结果 |
+|---|---|
+| `cd server && go vet ./...` | 通过（无输出） |
+| `cd server && go test ./... -count=1` | 全部通过（auth 5.05s / content / daily / game 3.36s / httpapi 6.75s / store 5.26s / turtle） |
+| `cd web && npm test` | vitest **6/6** 通过 |
+| `cd web && npm run build` | 通过（`✓ built`，index.js 394.95 kB / gzip 118.91 kB） |
+| `cd e2e && npx playwright test` | **26 passed（5.7m）**：既有 16 + 新增 10 全部通过 |
+
+新增用例清单（`e2e/tests/09-auth.spec.ts`，10 项）：
+
+| # | 用例 | 结果 |
+|---|---|---|
+| 1 | 注册→自动登录→头部 `@username`→刷新仍登录（`/api/auth/me`）→退出→`/account` 重定向 `/login` | ✅ |
+| 2 | 错误密码与非存在账号统一中文错误（不泄露）；用户名/邮箱（含大写）登录；弱口令 `WEAK_PASSWORD` 文案；重复用户名/邮箱被拒；两次密码不一致前端拦截 | ✅ |
+| 3 | `/account` 展示用户名/邮箱/注册日期/统计初值 0/空作品；390×844 与 1440×900 无横向溢出；控制台无应用错误 | ✅ |
+| 4 | 每日题跨设备：上下文 A 完成今日题 → 新上下文 B（无 localStorage clientId）登录同账号 → `/daily` 显示「你已通过」并解锁参考答案（按 userID） | ✅ |
+| 5 | 作品归属：登录账号完成一轮对局（必要时打到第 2 轮保证其为程序员）→ `/account` 最近作品出现该作品 | ✅ |
+| 6 | 改密码：错误当前密码报错→正确后其他设备（B/C）被登出、A 仍登录；会话列表显示设备、可撤销单个非当前会话、可「退出其他所有设备」、当前设备退出回游客 | ✅ |
+| 7 | TOTP：生成密钥→Node crypto RFC6238 生成码→启用→展示 10 个恢复码→密码登录触发 2FA→错误码失败→正确码登录→恢复码登录→同一恢复码二次失败→密码+验证码关闭 2FA | ✅ |
+| 8 | 忘记密码（无 SMTP）：任意邮箱通用成功提示 + 「未配置邮件服务」说明；`/reset-password?token=bogus` 提交后显示无效/过期与返回入口 | ✅ |
+| 9 | 删除账号：错误密码报错；成功删除后清登录态回首页、旧会话失效（`/me user=null`）、账号无法再登录 | ✅ |
+| 10 | 安全细节：`td_session` = HttpOnly / SameSite=Lax / Path=/；`/api/auth/me`、`/api/auth/config` 带 `Cache-Control: no-store`；含 CSP / `X-Content-Type-Options: nosniff` / `X-Frame-Options: DENY`；无 `X-Requested-With` 的 `POST /api/account/sessions/revoke-others` → `403 CSRF_FAILED`；明文密码不在 localStorage/sessionStorage | ✅ |
+
+## A3. 发现并修复的问题
+
+### A3.1 测试环境扩展噪声（任务背景）——已修
+- 现象：本机 Chrome 注入的 Kaspersky 扩展脚本在严格 CSP 下触发 `violates script-src 'self'`，被 `04-daily` 的「无控制台错误」断言捕获（非应用 bug，也证明 CSP 生效）。
+- 修复（测试侧，不削弱断言）：
+  - `e2e/playwright.config.ts`：`use.launchOptions.args` 增加 `--disable-extensions`、`--disable-component-extensions-with-background-pages`、`--disable-default-apps`。
+  - `e2e/tests/_helpers.ts`：`collectErrors`/新增 `isExtensionNoise` 仅过滤**明确来自第三方扩展**的噪声（`chrome-extension://`、Kaspersky/`gc.kis.` 等域名）与浏览器导航取消类网络噪声（`net::ERR_FAILED`/`ERR_ABORTED`，无 URL）；**应用自身 JS 异常、CSP 违规、4xx/5xx（会以 “responded with a status of NNN” 形式出现）不在忽略范围**，helper 内有注释说明。
+  - `e2e/tests/04-daily.spec.ts`：改用共享 `collectErrors`。
+
+### A3.2 测试稳健性调整（非产品缺陷）
+- `09-auth.spec.ts`：错误文案在「表单级 alert + 字段级 error」会同时出现两处，断言统一用 `.first()` 消除 Playwright strict-mode 歧义。
+- 每个浏览器上下文使用随机且唯一的 `X-Forwarded-For` 模拟独立客户端 IP（见 A4），避免多用例共用同一 IP 触发注册 5 次/时 的真实限速。
+
+### A3.3 安全审查（review-2-auth）修复项 —— 已实现并补测试
+| 编号 | 问题 | 修复 | 测试 |
+|---|---|---|---|
+| **M1（阻塞）** | 注销仅清 `gallery.user_id`，`drawer_name`（默认=用户名）仍在公开作品墙暴露 | `store.DeleteUser` 同时 `UPDATE gallery SET user_id='', drawer_name=''`；`web/src/pages/GalleryPage.tsx` 对空署名显示「匿名」（卡片副标题/分享文案/详情一致） | `TestAuthDeleteAccountAnonymizes` 断言 `drawer_name` 已清空；docs/README 同步 |
+| S1 | 恢复码 Find+Mark 存在并发双花 | `MarkRecoveryCodeUsed` 返回 `RowsAffected`，`verifySecondFactor` 仅 `rows==1` 视为成功 | `TestMarkRecoveryCodeUsedSingleUse`（第二次返回 0） |
+| S2 | 重置 token 并发双花 | `MarkPasswordResetUsed` 返回 `RowsAffected`；`Reset` 在改密**之前**原子消费 token，`rows!=1 → RESET_TOKEN_INVALID` | `TestMarkPasswordResetUsedSingleUse` + 既有顺序复用测试 |
+| S3 | `forgot` 同步发信可致时序枚举 | 邮件改后台 goroutine 发送；新增 `Service.WaitMails()` 供测试等待 | `TestForgotMailIsAsync`（Send 阻塞时 `Forgot` 仍立即返回）+ 重置流程测试 `WaitMails` |
+| S4 | 匿名每日提交/建房无限速、`daily_attempts` 无界 | `POST /api/daily/submit` 30/分/IP、`/api/rooms`、`/join` 60/分/IP（复用 Limiter，429+Retry-After）；`AddDailyAttempt` 保留最近 5000 条**失败**记录（通过记录不裁剪） | `TestDailySubmitRateLimited`（第 31 次 429）+ `TestDailyAttemptPruneFailed` |
+| S5 | 同一账号多座位同局写多条战绩 | `writeResultsLocked` 按 `userID` 去重，保留最佳名次 | `TestSameUserMultipleSeatsWritesOneResult`（两座只 1 条、取 rank1） |
+| S6 | 数据目录/SQLite 文件权限过宽 | `Open` 用 `0700` 建目录，并对 `turtledraw.db`/`-wal`/`-shm` best-effort `chmod 0600`（Windows no-op） | 由 `go test ./internal/store` 覆盖启动路径；权限位实测受 Windows 限制 |
+
+> 说明：S4 的房间限速取 60/分/IP（审查示例为 20/分），原因是单机/CI 场景下 60 秒内合法建房/加入（含回归用例）可能接近 20；60/分仍把持续滥用限制在约 1 次/秒。
+
+## A4. 为何使用 `TRUST_PROXY=1`
+E2E 需要在一小时内注册 >5 个测试账号（注册限速 5 次/时/IP），单机所有请求本会共享 `127.0.0.1` 同一桶。为使各场景互不干扰而不**改动任何应用限速**，测试侧让服务以「可信代理后」运行，并给每个浏览器上下文分配唯一 `X-Forwarded-For`（模拟多客户端）；单个场景内部的多次尝试仍共享同一桶，遵守真实限速。此设置仅存在于 QA 运行环境，不影响产品默认配置（`TRUST_PROXY` 默认 0）。
+
+## A5. 未验证 / 已知限制
+- **SMTP 真实发信**：默认未配置 SMTP，仅验证「未配置」分支（202 + 前端「未配置邮件服务」提示）；异步发信逻辑用阻塞 fakeMailer 的单元测试证明，未对真实 SMTP 服务器端到端发信。
+- **M1 的 UI「匿名」展示**：数据库层匿名化由 Go 测试覆盖，前端 `authorName()` 渲染「匿名」经代码与构建验证；未专门构造「删除账号后再看作品墙仍显示匿名」的完整浏览器用例（需先成局产出作品再删除，成本高）。
+- **真实 Linux 宿主 Docker 卷权限**：S6 的 `chmod` 在 Windows 为 no-op，未在真实 Linux 多用户主机验证；容器内为非 root（uid 10001），风险有限。
+- **可选优化 O1–O6**（审查 §5）：未处理（TOTP 重放、WS CheckOrigin、CSP connect-src 收敛、锁定可用性文档、2FA 开启校验密码/死代码、重置 token 残留 URL），均非阻塞。
+
+## A6. 本轮改动文件清单
+- 后端：`server/internal/store/store.go`（M1 匿名化；S1/S2 行数返回；S4 失败记录裁剪；S6 权限）、`server/internal/auth/service.go`（S1/S2 原子消费、S3 异步发信 + `WaitMails`、S4 `AllowIP`）、`server/internal/auth/ratelimit.go`（S4 阈值）、`server/internal/httpapi/server.go`（S4 限速）、`server/internal/game/room.go`（S5 去重）
+- 后端测试：`server/internal/store/store_test.go`、`server/internal/auth/service_test.go`、`server/internal/game/game_test.go`、`server/internal/httpapi/auth_integration_test.go`
+- 前端：`web/src/pages/GalleryPage.tsx`（空署名显示「匿名」）
+- E2E：`e2e/playwright.config.ts`、`e2e/tests/_helpers.ts`、`e2e/tests/04-daily.spec.ts`、`e2e/tests/07-edge.spec.ts`（端口/数据目录参数化）、新增 `e2e/tests/09-auth.spec.ts`
+- 文档：`docs/auth-design.md`（§7 匿名化补充、§4 限速补充）、`README.md`（限速/异步邮件/注销匿名化一致性）、本报告

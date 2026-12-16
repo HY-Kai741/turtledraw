@@ -52,16 +52,16 @@ type TodayStats struct {
 
 // User is an account row.
 type User struct {
-	ID             string
-	Username       string
-	UsernameLower  string
-	Email          string
-	EmailLower     string
-	PasswordHash   string
-	TOTPEnabled    bool
-	TOTPSecretEnc  string
-	CreatedAt      int64
-	UpdatedAt      int64
+	ID            string
+	Username      string
+	UsernameLower string
+	Email         string
+	EmailLower    string
+	PasswordHash  string
+	TOTPEnabled   bool
+	TOTPSecretEnc string
+	CreatedAt     int64
+	UpdatedAt     int64
 }
 
 // Session is a server-side login session. Only TokenHash is stored, never the
@@ -270,7 +270,7 @@ type Store struct {
 // Open creates DATA_DIR (if needed), opens the database, ensures the schema and
 // runs additive migrations for legacy databases.
 func Open(dataDir string) (*Store, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败: %w", err)
 	}
 	dsn := filepath.Join(dataDir, "turtledraw.db")
@@ -301,6 +301,13 @@ func Open(dataDir string) (*Store, error) {
 	if _, err := db.Exec(indexSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("创建索引失败: %w", err)
+	}
+	// Best-effort permission hardening (S6). No-op on Windows. The DB holds
+	// password hashes, emails and audit records, so on multi-user hosts it
+	// should not be world-readable.
+	_ = os.Chmod(dataDir, 0o700)
+	for _, name := range []string{"turtledraw.db", "turtledraw.db-wal", "turtledraw.db-shm"} {
+		_ = os.Chmod(filepath.Join(dataDir, name), 0o600)
 	}
 	return s, nil
 }
@@ -467,16 +474,39 @@ func scanGallery(sc scanner) (GalleryItem, error) {
 // Daily attempts
 // ---------------------------------------------------------------------------
 
+// dailyAttemptFailedCap bounds how many *failed* attempts are retained. Passing
+// attempts are always kept (they back "已通过"/daily stats), but failed ones are
+// easy to spam anonymously, so old failed rows are trimmed to prevent unbounded
+// growth (S4).
+const dailyAttemptFailedCap = 5000
+
 // AddDailyAttempt records one submission.
 func (s *Store) AddDailyAttempt(a DailyAttempt) error {
 	passed := 0
 	if a.Passed {
 		passed = 1
 	}
-	_, err := s.db.Exec(
+	if _, err := s.db.Exec(
 		`INSERT INTO daily_attempts(day, client_id, user_id, commands, passed, stars, similarity, coverage, precision, command_count, created_at)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		a.Day, a.ClientID, a.UserID, a.Commands, passed, a.Stars, a.Similarity, a.Coverage, a.Precision, a.CommandCount, a.CreatedAt)
+		a.Day, a.ClientID, a.UserID, a.Commands, passed, a.Stars, a.Similarity, a.Coverage, a.Precision, a.CommandCount, a.CreatedAt); err != nil {
+		return err
+	}
+	// Best-effort retention: keep the newest `cap` failed attempts.
+	_ = s.pruneDailyAttempts(dailyAttemptFailedCap)
+	return nil
+}
+
+// pruneDailyAttempts deletes all but the newest `cap` failed attempts, leaving
+// passing attempts untouched.
+func (s *Store) pruneDailyAttempts(cap int) error {
+	if cap < 0 {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`DELETE FROM daily_attempts
+		 WHERE passed=0
+		   AND id NOT IN (SELECT id FROM daily_attempts WHERE passed=0 ORDER BY id DESC LIMIT ?)`, cap)
 	return err
 }
 
@@ -747,7 +777,11 @@ func (s *Store) DeleteUser(userID string) error {
 	if _, err := tx.Exec(`UPDATE daily_attempts SET user_id='' WHERE user_id=?`, userID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE gallery SET user_id='' WHERE user_id=?`, userID); err != nil {
+	// Anonymise gallery ownership *and* the public signature (drawer_name),
+	// which the frontend defaults to the username. Clearing user_id alone would
+	// leave the deleted user's name visible on the public gallery, breaking the
+	// "作品以匿名形式保留" promise (docs/auth-design.md §7).
+	if _, err := tx.Exec(`UPDATE gallery SET user_id='', drawer_name='' WHERE user_id=?`, userID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=?`, userID); err != nil {
@@ -1019,10 +1053,15 @@ func (s *Store) FindUnusedRecoveryCode(userID, hash string) (*RecoveryCode, erro
 	return &c, nil
 }
 
-// MarkRecoveryCodeUsed marks a recovery code used.
-func (s *Store) MarkRecoveryCodeUsed(id, at int64) error {
-	_, err := s.db.Exec(`UPDATE recovery_codes SET used_at=? WHERE id=? AND used_at IS NULL`, at, id)
-	return err
+// MarkRecoveryCodeUsed marks a recovery code used. It returns the number of
+// rows affected so callers can detect a lost race: a concurrent request that
+// already consumed the code yields 0 and must NOT be treated as success.
+func (s *Store) MarkRecoveryCodeUsed(id, at int64) (int64, error) {
+	res, err := s.db.Exec(`UPDATE recovery_codes SET used_at=? WHERE id=? AND used_at IS NULL`, at, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteRecoveryCodes removes all recovery codes for a user.
@@ -1063,10 +1102,15 @@ func (s *Store) GetPasswordResetByTokenHash(hash string) (*PasswordReset, error)
 	return &r, nil
 }
 
-// MarkPasswordResetUsed marks a reset token used.
-func (s *Store) MarkPasswordResetUsed(id, at int64) error {
-	_, err := s.db.Exec(`UPDATE password_resets SET used_at=? WHERE id=? AND used_at IS NULL`, at, id)
-	return err
+// MarkPasswordResetUsed atomically marks a still-unused reset token used and
+// returns the number of rows affected. Callers must require exactly 1 so two
+// concurrent resets holding the same token cannot both succeed (S2).
+func (s *Store) MarkPasswordResetUsed(id, at int64) (int64, error) {
+	res, err := s.db.Exec(`UPDATE password_resets SET used_at=? WHERE id=? AND used_at IS NULL`, at, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeletePasswordResetsByUser removes a user's reset tokens.

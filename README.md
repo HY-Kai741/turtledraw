@@ -93,9 +93,10 @@ npm run dev            # Vite :5173，代理 /api 与 /ws 到 :8080
 - **密码**：Argon2id 哈希（OWASP 默认 `m=19456,t=2,p=1`），每用户 16 字节随机盐；口令 10–128 字符、不得全为同一字符、不得包含用户名、不得命中内置常见弱口令表；登录成功时若哈希参数低于当前标准则自动升级。
 - **会话 Cookie**：服务端不透明的 32 字节随机 token，数据库仅存 `SHA-256(token)`；Cookie 名 `td_session`，`HttpOnly; SameSite=Lax; Path=/`，默认 30 天（`SESSION_TTL_DAYS`）。当请求为 HTTPS（或 `TRUST_PROXY=1` 且 `X-Forwarded-Proto=https`）时自动附加 `Secure`。
 - **TOTP 双重验证（可选）**：RFC 6238（HMAC-SHA1、6 位、30 秒、±1 步）；secret 用 AES-256-GCM 加密后存库（密钥来自 `APP_KEY`，否则自动生成 `DATA_DIR/app.key`，权限 0600）；启用时发放 10 个一次性恢复码。
-- **限速与锁定**：注册 5 次/时/IP、登录 20 次/5 分/IP、同一标识连续失败 8 次锁定 15 分钟（含不存在的标识，防枚举）、2FA 挑战 5 次上限、重置 10 次/15 分/IP；超限返回 `429 RATE_LIMITED` 并带 `Retry-After`。
+- **限速与锁定**：注册 5 次/时/IP、登录 20 次/5 分/IP、同一标识连续失败 8 次锁定 15 分钟（含不存在的标识，防枚举）、2FA 挑战 5 次上限、重置 10 次/15 分/IP；超限返回 `429 RATE_LIMITED` 并带 `Retry-After`。未登录的每日题提交（30 次/分/IP）与建房/加入（60 次/分/IP）同样按 IP 限速；`daily_attempts` 只保留最近的失败记录以防无限增长（通过记录始终保留）。
 - **CSRF 与响应头**：`/api/auth/*`、`/api/account/*` 的写请求需带 `X-Requested-With: turtledraw` 且 `Origin` 合法，否则 `403 CSRF_FAILED`；认证类响应 `Cache-Control: no-store`；全站附 `X-Content-Type-Options`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy` 与严格 `CSP`，HTTPS 下附 `HSTS`。
-- **密码重置（可选 SMTP）**：配置 SMTP 后，`POST /api/auth/forgot` 发送一次性重置链接（30 分钟有效、库内仅存哈希、始终返回 `202` 不泄露账号是否存在）；未配置 SMTP 时可用管理员 CLI 处理。
+- **密码重置（可选 SMTP）**：配置 SMTP 后，`POST /api/auth/forgot` 发送一次性重置链接（30 分钟有效、库内仅存哈希、始终返回 `202` 不泄露账号是否存在）；邮件在后台异步发送以避免时序枚举；未配置 SMTP 时可用管理员 CLI 处理。
+- **账户注销**：作品与每日记录保留，但 `gallery.drawer_name` 会一并清空、匿名化（前端显示「匿名」），账号本身及其会话、战绩全部删除。
 - **CLI**：`turtledraw reset-password <username>`（交互式读入或 `--password-stdin`；不写入日志；重置哈希、撤销该用户全部会话、写审计）。
 
 ### 账号相关环境变量
@@ -211,7 +212,7 @@ Playwright 默认使用本机已安装的 Chrome（`channel: "chrome"`）；也�
 - **无外部 AI / 分析**：画作与判定完全由本地解释器与算法完成。
 - **Docker Compose 数据卷**：默认使用 Docker 命名卷 `turtle-data`，Linux 下开箱即用、无需 `chown`；仅当你改用宿主机 bind mount（`./data:/data`）时才需要 `sudo chown -R 10001:10001 ./data`（镜像以非 root uid 10001 运行）。
 
-## 致谢与许可建议
+## 致谢与许可
 
 - 交互与视觉参考了视觉小说（ADV）界面范式；吉祥物「阿龟」为原创 SVG。
-- 许可证由项目所有者决定，本仓库暂未附带许可证文件。若计划开源，建议在 `MIT` 与 `Apache-2.0` 之间选择（对自托管小项目，MIT 更简单）。
+- 本项目以 [MIT License](LICENSE) 开源（Copyright © 2026 TurtleDraw contributors）。

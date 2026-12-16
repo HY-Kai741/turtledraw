@@ -447,7 +447,7 @@ func (f *fakeMailer) last() (auth.Message, bool) {
 	return f.msgs[len(f.msgs)-1], true
 }
 
-func newMailerServer(t *testing.T) (*httptest.Server, *store.Store, *fakeMailer) {
+func newMailerServer(t *testing.T) (*httptest.Server, *store.Store, *fakeMailer, *auth.Service) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -480,11 +480,11 @@ func newMailerServer(t *testing.T) (*httptest.Server, *store.Store, *fakeMailer)
 	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() { ts.Close(); st.Close() })
-	return ts, st, mailer
+	return ts, st, mailer, svc
 }
 
 func TestAuthPasswordResetFlow(t *testing.T) {
-	ts, _, mailer := newMailerServer(t)
+	ts, _, mailer, svc := newMailerServer(t)
 	c := newClient(t, ts)
 	c.register("resetuser", "reset@example.com", testPW)
 	// A second live session that must be revoked by the reset.
@@ -497,6 +497,8 @@ func TestAuthPasswordResetFlow(t *testing.T) {
 	if code, m, _ := c.post("/api/auth/forgot", map[string]any{"email": "reset@example.com"}, true); code != 202 || m["ok"] != true {
 		t.Fatalf("forgot = %d %v", code, m)
 	}
+	// Mail delivery is asynchronous (see Service.Forgot); wait for it.
+	svc.WaitMails()
 	msg, ok := mailer.last()
 	if !ok {
 		t.Fatalf("no email sent")
@@ -550,8 +552,9 @@ func TestAuthDeleteAccountAnonymizes(t *testing.T) {
 	c.register("deluser", "del@example.com", testPW)
 	uid := userIDOf(t, c)
 
-	// Seed owned rows.
-	if err := st.SaveGallery(store.GalleryItem{ID: "gdel", Word: "猫", Category: "动物", UserID: uid, CreatedAt: 1}); err != nil {
+	// Seed owned rows. DrawerName mimics the default (username) so we can prove
+	// deletion anonymises the public signature too (review M1).
+	if err := st.SaveGallery(store.GalleryItem{ID: "gdel", Word: "猫", Category: "动物", DrawerName: "deluser", UserID: uid, CreatedAt: 1}); err != nil {
 		t.Fatalf("seed gallery: %v", err)
 	}
 	if err := st.AddDailyAttempt(store.DailyAttempt{Day: "2026-01-02", UserID: uid, Passed: true, Stars: 3, CommandCount: 10, CreatedAt: 1}); err != nil {
@@ -577,6 +580,9 @@ func TestAuthDeleteAccountAnonymizes(t *testing.T) {
 	}
 	if g.UserID != "" {
 		t.Fatalf("gallery user_id not cleared: %q", g.UserID)
+	}
+	if g.DrawerName != "" {
+		t.Fatalf("gallery drawer_name not anonymised: %q", g.DrawerName)
 	}
 	// Daily attempts preserved (attempt count intact), ownership cleared.
 	stats, err := st.DailyStats("2026-01-02")
@@ -694,5 +700,25 @@ func TestAuthRoomsGameResultsAndNoLeak(t *testing.T) {
 	gsB, err := st.GameStats(uidB)
 	if err != nil || gsB.GamesPlayed != 1 {
 		t.Fatalf("B game results = %+v err=%v", gsB, err)
+	}
+}
+
+// TestDailySubmitRateLimited verifies the anonymous daily-submit endpoint is
+// throttled per IP (review S4): 30/min accepted, the next is 429.
+func TestDailySubmitRateLimited(t *testing.T) {
+	ts, _, _, _ := newServerWithAuth(t)
+	c := newClient(t, ts)
+	body := map[string]any{"date": "2026-04-01", "clientId": "rl", "commands": "落笔\n前进 10"}
+	for i := 0; i < 30; i++ {
+		if code, m, _ := c.post("/api/daily/submit", body, false); code != 200 {
+			t.Fatalf("submit %d = %d %v, want 200", i+1, code, m)
+		}
+	}
+	code, m, h := c.post("/api/daily/submit", body, false)
+	if code != 429 || errCode(m) != "RATE_LIMITED" {
+		t.Fatalf("31st submit = %d %v, want 429 RATE_LIMITED", code, m)
+	}
+	if h.Get("Retry-After") == "" {
+		t.Fatalf("429 response should carry Retry-After")
 	}
 }

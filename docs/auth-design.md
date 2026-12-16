@@ -41,8 +41,10 @@
 | 忘记密码 | 5 次 / 15 分钟 / IP | 仍返回 202（不泄露），内部丢弃发送 |
 | 重置密码 | 10 次 / 15 分钟 / IP | `RATE_LIMITED` |
 | 修改密码 / 2FA 校验类敏感操作 | 连续失败 5 次 → 15 分钟限速（按 userID） | `RATE_LIMITED` |
+| 每日题提交（匿名） | 30 次 / 分钟 / IP | `RATE_LIMITED` |
+| 建房 / 加入（匿名） | 60 次 / 分钟 / IP | `RATE_LIMITED` |
 
-实现：互斥锁保护的内存计数桶（滑动窗口/固定窗口均可），带惰性清理防止无限增长；测试可注入时钟。
+实现：互斥锁保护的内存计数桶（滑动窗口/固定窗口均可），带惰性清理防止无限增长；测试可注入时钟。每日题提交与建房/加入此前无限速，补齐以限制匿名写放大与内存占用（`daily_attempts` 另保留最近的失败记录上限，通过记录不裁剪）。
 
 ## 5. TOTP 双重验证
 
@@ -85,7 +87,7 @@ ALTER TABLE daily_attempts ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE gallery ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
 ```
 
-索引：`sessions(user_id)`、`sessions(token_hash)`、`recovery_codes(user_id)`、`password_resets(user_id)`、`auth_audit(user_id, created_at DESC)`、`game_results(user_id)`、`daily_attempts(day, user_id)`、`gallery(user_id, created_at DESC)`。`users` 删除时手动级联删除 sessions/login_challenges/totp_pending/recovery_codes/password_resets/game_results；`daily_attempts` 与 `gallery` 的 `user_id` 置空串（作品/记录保留并匿名化）。
+索引：`sessions(user_id)`、`sessions(token_hash)`、`recovery_codes(user_id)`、`password_resets(user_id)`、`auth_audit(user_id, created_at DESC)`、`game_results(user_id)`、`daily_attempts(day, user_id)`、`gallery(user_id, created_at DESC)`。`users` 删除时手动级联删除 sessions/login_challenges/totp_pending/recovery_codes/password_resets/game_results；`daily_attempts` 与 `gallery` 的 `user_id` 置空串（作品/记录保留并匿名化），并同时将 `gallery.drawer_name` 置空串——否则默认昵称=用户名的作品仍会在公开作品墙暴露已删除账号的用户名；前端对空署名显示「匿名」。
 
 ## 8. REST 协议
 

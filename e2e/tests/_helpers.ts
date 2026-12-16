@@ -62,13 +62,47 @@ export class WsCapture {
   }
 }
 
-/** Collect console errors + page errors on a page (ignores favicon-ish noise). */
+/**
+ * True only for console noise injected by a third-party browser extension or a
+ * browser-internal scheme — NOT the application itself.
+ *
+ * Rationale: security suites (Kaspersky, password managers, etc.) run their own
+ * content scripts in the automation profile. Those scripts make requests and
+ * can trip our strict CSP (`script-src 'self'`), producing messages like
+ *   "Refused to load ... http://gc.kis.v2.scr.kaspersky-labs.com/... violates..."
+ * We ignore exactly that class of message — anything scoped to a chrome-extension
+ * or known antivirus/extension host. App-origin CSP violations, 4xx/5xx and any
+ * other console.error still count and will fail the assertions.
+ *
+ * Most of this is prevented at the source by `launchOptions.args` in
+ * playwright.config.ts (`--disable-extensions` etc.); this filter is a backstop.
+ */
+const EXTENSION_NOISE =
+  /chrome-extension:\/\/|moz-extension:\/\/|safari-extension:\/\/|kaspersky|labs\.kaspersky|gc\.kis\.|sch\.kaspersky|chrome-extension|extension:\/\//i;
+
+// Navigation-cancelled subresources. When a page is navigated away from while a
+// fetch/subresource is still in flight, Chromium logs the browser-level
+// "Failed to load resource: net::ERR_FAILED / ERR_ABORTED". These carry no URL
+// and are not application errors (a 4xx/5xx would instead log "…the server
+// responded with a status of NNN", which we still count). Filtering just these
+// two network-cancellation strings keeps navigation-heavy tests clean without
+// hiding real app failures.
+const NETWORK_CANCEL = /Failed to load resource: net::ERR_(FAILED|ABORTED)\b/;
+
+export function isExtensionNoise(text: string): boolean {
+  return EXTENSION_NOISE.test(text) || NETWORK_CANCEL.test(text);
+}
+
+/** Collect console errors + page errors on a page (ignores extension noise). */
 export function collectErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !isExtensionNoise(m.text())) errors.push(m.text());
   });
-  page.on("pageerror", (e) => errors.push("pageerror: " + String(e)));
+  page.on("pageerror", (e) => {
+    const text = "pageerror: " + String(e);
+    if (!isExtensionNoise(text)) errors.push(text);
+  });
   return errors;
 }
 

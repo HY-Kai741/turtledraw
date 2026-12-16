@@ -12,3 +12,12 @@ test-results/
 .DS_Store
 *.exe
 coverage/
+
+# QA 临时产物（独立端口 E2E）
+server/tmp-e2e-data/
+server/tmp-e2e-server.log
+
+# E2E
+e2e/node_modules/
+e2e/playwright-report/
+e2e/test-results/

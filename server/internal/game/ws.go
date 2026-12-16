@@ -132,6 +132,10 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	old := p.sock
 	p.sock = c
 	p.connected = true
+	if p.createTimer != nil {
+		p.createTimer.Stop()
+		p.createTimer = nil
+	}
 	if p.graceTimer != nil {
 		p.graceTimer.Stop()
 		p.graceTimer = nil

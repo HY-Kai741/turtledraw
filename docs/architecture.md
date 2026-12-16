@@ -17,7 +17,7 @@
 | 层 | 技术 |
 |---|---|
 | 后端 | Go 1.24，`net/http`，`github.com/gorilla/websocket`，`modernc.org/sqlite`（纯 Go，免 CGO），标准库 `log/slog` |
-| 前端 | React 19 + TypeScript + Vite + Tailwind CSS 3.4 + React Router + Zustand + Motion + lucide-react + `@fontsource/lora` / `@fontsource/inter` |
+| 前端 | React 18 + TypeScript + Vite + Tailwind CSS 3.4 + React Router + Zustand + Motion + lucide-react + `@fontsource/lora` / `@fontsource/inter` |
 | 画布 | SVG 渲染 strokes（服务端计算路径，前端只做逐笔动画与导出） |
 | 部署 | 多阶段 Dockerfile（node 构建前端 → Go 构建 → 运行镜像），`docker-compose.yml`，SQLite 数据卷 |
 | 测试 | Go 单元/集成测试；前端 `tsc` + `vite build`；Playwright 端到端（第二阶段 QA worker） |

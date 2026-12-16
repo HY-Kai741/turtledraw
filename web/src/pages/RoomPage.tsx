@@ -68,22 +68,26 @@ export function RoomPage() {
   const [running, setRunning] = useState(false);
   const [source, setSource] = useState("");
   const [scoresOpen, setScoresOpen] = useState(false);
+  const [connClosed, setConnClosed] = useState(false);
 
   const identity = useMemo(() => loadIdentity(code), [code]);
   const playerId = identity?.playerId ?? null;
 
   const onError = useCallback(
-    (errCode: string, message: string) => {
+    (errCode: string, message: string, line?: number, column?: number) => {
+      // Prefer the structured line from the server; fall back to parsing the
+      // message text (older servers / daily-style messages embed it).
       const lineMatch = /第\s*(\d+)\s*行/.exec(message);
-      const line = lineMatch ? Number(lineMatch[1]) : undefined;
+      const lineNum = line ?? (lineMatch ? Number(lineMatch[1]) : undefined);
       const store = useRoomStore.getState();
       const isDrawer =
         !!store.room?.round && store.room.round.drawerId === store.identity?.playerId;
       if (isDrawer && store.room?.phase === "drawing") {
-        setEditorError({ message, line });
+        setEditorError({ message, line: lineNum });
         setRunning(false);
       }
       void errCode;
+      void column;
       toast(message, "error");
     },
     [toast],
@@ -93,6 +97,25 @@ export function RoomPage() {
     (reason: string) => {
       toast(reason || "你被房主移出了房间", "error");
       navigate("/", { replace: true });
+    },
+    [toast, navigate],
+  );
+
+  // Terminal WS close: room gone / token invalid → leave; exhausted retries or
+  // other fatal → show a recoverable "disconnected" overlay (review S2).
+  const onTerminal = useCallback(
+    (code: number) => {
+      if (code === 4404) {
+        toast("房间已不存在，可能已经散场。", "error");
+        navigate("/", { replace: true });
+        return;
+      }
+      if (code === 4401) {
+        toast("身份已失效，请重新加入房间。", "error");
+        navigate("/", { replace: true });
+        return;
+      }
+      setConnClosed(true);
     },
     [toast, navigate],
   );
@@ -112,7 +135,7 @@ export function RoomPage() {
           navigate(`/lobby/${code}`, { replace: true });
           return;
         }
-        connect(identity, { onError, onKicked });
+        connect(identity, { onError, onKicked, onTerminal });
         setStatus("ready");
       })
       .catch((err) => {
@@ -169,6 +192,15 @@ export function RoomPage() {
   const leaveToHome = () => {
     leave();
     navigate("/", { replace: true });
+  };
+
+  const reconnect = () => {
+    if (!identity) {
+      navigate("/", { replace: true });
+      return;
+    }
+    setConnClosed(false);
+    connect(identity, { onError, onKicked, onTerminal });
   };
 
   if (status === "error") {
@@ -265,6 +297,29 @@ export function RoomPage() {
           onPlayAgain={() => send({ type: "play_again" })}
           onHome={leaveToHome}
         />
+      )}
+
+      {connClosed && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-[rgba(10,14,22,0.74)] backdrop-blur-sm" />
+          <div className="relative z-10 w-full max-w-md rounded-card border border-indigo/25 bg-[rgba(26,32,44,0.97)] p-6 shadow-dialogue animate-fade-up">
+            <div className="mb-2 flex items-center gap-2 text-pink-200">
+              <WifiOff size={18} />
+              <h2 className="font-serif text-[20px] font-medium text-mist">连接已断开</h2>
+            </div>
+            <p className="font-serif text-[14px] leading-[1.8] text-mist/70">
+              与画室的连接中断了，可能是网络问题或房间已经关闭。可以尝试重新连接，或返回首页重新加入。
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="primary" onClick={reconnect}>
+                <RefreshCw size={15} /> 重新连接
+              </Button>
+              <Button onClick={leaveToHome}>
+                <Home size={15} /> 返回首页
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </SceneStage>
   );

@@ -42,6 +42,10 @@ type Options struct {
 	Tick            time.Duration // default 250ms
 	RoundEndDelay   time.Duration // default 6s
 	DisconnectGrace time.Duration // default 60s
+	// CreateGrace bounds how long a REST-created player may stay without ever
+	// opening a WebSocket before the "ghost" is reclaimed (default 60s). This
+	// keeps rooms created programmatically from pinning memory forever.
+	CreateGrace time.Duration
 	// RoundDuration, when > 0, overrides the per-room roundSeconds for every
 	// round. Used only by tests to avoid 30s+ rounds.
 	RoundDuration time.Duration
@@ -58,6 +62,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.DisconnectGrace <= 0 {
 		o.DisconnectGrace = 60 * time.Second
+	}
+	if o.CreateGrace <= 0 {
+		o.CreateGrace = 60 * time.Second
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -135,6 +142,7 @@ func (m *Manager) CreateRoom(nickname string) (*CreateResult, error) {
 	}
 	rm.totalRounds = len(rm.players)
 	m.rooms[code] = rm
+	m.armCreateTimerLocked(rm, p)
 	m.log.Info("room created", "code", code, "playerId", p.id)
 	return rm.createResultLocked(p.id), nil
 }
@@ -168,6 +176,7 @@ func (m *Manager) JoinRoom(code, nickname string) (*CreateResult, error) {
 	}
 	rm.players = append(rm.players, p)
 	rm.totalRounds = len(rm.players)
+	m.armCreateTimerLocked(rm, p)
 	m.log.Info("player joined", "code", code, "playerId", p.id)
 	return rm.createResultLocked(p.id), nil
 }
@@ -230,6 +239,34 @@ func (m *Manager) randHex(n int) string {
 		b[i] = byte(v.Int64())
 	}
 	return hex.EncodeToString(b)
+}
+
+// armCreateTimerLocked schedules reclamation of a freshly-created player that
+// never opens a WebSocket. The caller must hold m.mu.
+func (m *Manager) armCreateTimerLocked(rm *room, p *player) {
+	grace := m.opts.CreateGrace
+	if grace <= 0 {
+		return
+	}
+	code, pid := rm.code, p.id
+	p.createTimer = time.AfterFunc(grace, func() { m.expireUnconnected(code, pid) })
+}
+
+// expireUnconnected reclaims a player who was created over REST but never
+// connected a WebSocket. A real connection sets p.sock, which cancels this.
+func (m *Manager) expireUnconnected(code, pid string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rm := m.rooms[code]
+	if rm == nil {
+		return
+	}
+	p := rm.playerByIDLocked(pid)
+	if p == nil || p.sock != nil {
+		return // already gone, or connected in the meantime
+	}
+	m.log.Info("ghost player reclaimed (no ws)", "code", code, "playerId", pid)
+	rm.removePlayerLocked(pid)
 }
 
 // sanitizeNickname strips control characters, trims, and enforces 1-16 runes.

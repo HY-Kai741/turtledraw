@@ -1,0 +1,31 @@
+# 版本控制与 IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# 依赖与构建产物（镜像内会重新安装/构建）
+**/node_modules
+web/dist
+server/bin
+**/*.exe
+
+# 运行时数据（SQLite）
+data
+**/tmp-e2e-data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+
+# 端到端测试与报告
+e2e
+**/test-results
+**/playwright-report
+**/coverage
+
+# 杂项
+*.log
+**/*.log
+.env
+.env.*
+.DS_Store

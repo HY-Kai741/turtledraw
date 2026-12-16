@@ -193,5 +193,5 @@ export type ServerMessage =
   | { type: "state"; state: RoomState; serverTime: number }
   | { type: "guess_result"; correct: boolean; text: string }
   | { type: "kicked"; reason: string }
-  | { type: "error"; code: string; message: string }
+  | { type: "error"; code: string; message: string; line?: number; column?: number }
   | { type: "pong"; t: number };

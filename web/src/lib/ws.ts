@@ -5,9 +5,11 @@ export type ConnectionState = "connecting" | "open" | "reconnecting" | "closed";
 export interface RoomSocketHandlers {
   onState: (state: ServerMessage & { type: "state" }) => void;
   onGuessResult: (correct: boolean, text: string) => void;
-  onError: (code: string, message: string) => void;
+  onError: (code: string, message: string, line?: number, column?: number) => void;
   onKicked: (reason: string) => void;
   onConnState: (state: ConnectionState) => void;
+  /** Terminal close: 4401/4404/4409, or -1 when reconnection attempts are exhausted. */
+  onTerminal?: (code: number) => void;
   onOpen?: () => void;
 }
 
@@ -84,6 +86,7 @@ export class RoomSocket {
       if (event.code === 4401 || event.code === 4404 || event.code === 4409) {
         this.manualClose = true;
         this.handlers.onConnState("closed");
+        this.handlers.onTerminal?.(event.code);
         return;
       }
       this.scheduleReconnect();
@@ -113,7 +116,7 @@ export class RoomSocket {
         this.handlers.onKicked(msg.reason);
         break;
       case "error":
-        this.handlers.onError(msg.code, msg.message);
+        this.handlers.onError(msg.code, msg.message, msg.line, msg.column);
         break;
       case "pong":
         break;
@@ -124,6 +127,8 @@ export class RoomSocket {
     if (this.manualClose) return;
     if (this.attempts >= MAX_ATTEMPTS) {
       this.handlers.onConnState("closed");
+      // -1 signals "reconnection attempts exhausted" to the UI.
+      this.handlers.onTerminal?.(-1);
       return;
     }
     const delay = RECONNECT_DELAYS[Math.min(this.attempts, RECONNECT_DELAYS.length - 1)];

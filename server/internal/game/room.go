@@ -23,9 +23,10 @@ type player struct {
 	joinedAt   int64
 	hasGuessed bool
 
-	graceTimer *time.Timer
-	guessTimes []int64 // ms timestamps for rate limiting
-	runTimes   []int64
+	graceTimer  *time.Timer
+	createTimer *time.Timer
+	guessTimes  []int64 // ms timestamps for rate limiting
+	runTimes    []int64
 }
 
 type guess struct {
@@ -493,7 +494,11 @@ func (rm *room) computeHintLocked(r *round, now int64) string {
 		return ""
 	}
 	ratio := float64(now-r.startedAt) / total
-	if ratio >= 0.7 {
+	// At 70% reveal the first char — but only for multi-character words. A
+	// single-character word cannot be masked (first char + no remaining blanks
+	// == the whole answer), so fall through to the 40% category/length hint
+	// instead of leaking it. See docs/reviews/review-1.md M1.
+	if ratio >= 0.7 && len([]rune(r.word.Text)) > 1 {
 		return maskWord(r.word.Text)
 	}
 	if ratio >= 0.4 {
@@ -504,7 +509,9 @@ func (rm *room) computeHintLocked(r *round, now int64) string {
 
 func maskWord(w string) string {
 	rs := []rune(w)
-	if len(rs) == 0 {
+	// A single-character (or empty) word must never be echoed back verbatim.
+	// Callers use the category/length hint in that case.
+	if len(rs) <= 1 {
 		return ""
 	}
 	var b strings.Builder

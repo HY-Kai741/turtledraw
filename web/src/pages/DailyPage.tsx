@@ -202,7 +202,7 @@ export function DailyPage() {
               </h1>
             </header>
 
-            <div className="w-full max-w-[760px]">
+            <div className="mt-3 w-full max-w-[760px]">
               <DialoguePanel name="阿龟" compact>
                 {daily.hint}
               </DialoguePanel>

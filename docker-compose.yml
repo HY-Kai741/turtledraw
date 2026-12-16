@@ -1,0 +1,15 @@
+services:
+  turtledraw:
+    build: .
+    image: turtledraw:local
+    container_name: turtledraw
+    ports:
+      - "8080:8080"
+    volumes:
+      # SQLite 作品墙 / 每日题的持久化目录
+      - ./data:/data
+    environment:
+      ADDR: ":8080"
+      DATA_DIR: "/data"
+      WEB_DIR: "/app/web/dist"
+    restart: unless-stopped

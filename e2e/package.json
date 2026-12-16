@@ -1,0 +1,14 @@
+{
+  "name": "turtledraw-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Playwright end-to-end tests for 龟画 TurtleDraw",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "typescript": "^5.6.3"
+  }
+}

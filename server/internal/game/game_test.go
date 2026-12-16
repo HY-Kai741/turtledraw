@@ -510,18 +510,63 @@ func TestHintThresholdsAndWordHidden(t *testing.T) {
 		t.Fatalf("40%% hint leaked the whole word: %q", *snap.Round.Hint)
 	}
 
-	// 75% -> masked first char.
+	// 75% -> masked first char. For single-character words we must NOT reveal
+	// the char; the 40% category/length hint is kept instead.
 	clk.Advance(3000 * time.Millisecond)
 	m.TickOnce()
 	snap = snapshotFor(t, m, code, guesserID)
 	if snap.Round.Hint == nil {
 		t.Fatalf("expected 70%% hint")
 	}
-	if want := maskWord(word); *snap.Round.Hint != want {
-		t.Fatalf("70%% hint = %q, want %q", *snap.Round.Hint, want)
+	if len([]rune(word)) > 1 {
+		if want := maskWord(word); *snap.Round.Hint != want {
+			t.Fatalf("70%% hint = %q, want %q", *snap.Round.Hint, want)
+		}
+		if !strings.Contains(*snap.Round.Hint, "_") {
+			t.Fatalf("70%% hint should contain underscore: %q", *snap.Round.Hint)
+		}
+	} else if strings.Contains(*snap.Round.Hint, word) {
+		t.Fatalf("single-char word leaked at 70%% hint: %q", *snap.Round.Hint)
 	}
-	if len([]rune(word)) > 1 && !strings.Contains(*snap.Round.Hint, "_") {
-		t.Fatalf("70%% hint should contain underscore: %q", *snap.Round.Hint)
+}
+
+// TestSingleCharHintNeverLeaksWord proves a 1-rune word (山/鱼/猫 … or a custom
+// 1-char word) is never echoed by the 70% hint. It forces the word directly so
+// the test is deterministic regardless of random word selection.
+func TestSingleCharHintNeverLeaksWord(t *testing.T) {
+	clk := newFakeClock()
+	m := newMgr(clk, Options{})
+	code, res := setupRoom(t, m, 2)
+	startGame(t, m, code, res[0].PlayerID)
+	did := drawerID(t, m, code)
+	var guesserID string
+	for _, r := range res {
+		if r.PlayerID != did {
+			guesserID = r.PlayerID
+		}
+	}
+	// Force a single-character word.
+	withRoom(t, m, code, func(rm *room) {
+		rm.round.word = content.Word{Text: "山", Category: "自然", Difficulty: 1}
+	})
+
+	// Push past 70% and tick so the hint is recomputed.
+	clk.Advance(8000 * time.Millisecond) // RoundDuration is 10s in tests.
+	m.TickOnce()
+
+	snap := snapshotFor(t, m, code, guesserID)
+	if snap.Round.Hint == nil {
+		t.Fatalf("expected a hint at 70%% for single-char word")
+	}
+	if strings.Contains(*snap.Round.Hint, "山") {
+		t.Fatalf("single-char word leaked via hint: %q", *snap.Round.Hint)
+	}
+	if !strings.Contains(*snap.Round.Hint, "1 个字") {
+		t.Fatalf("expected category/length hint for single-char word, got %q", *snap.Round.Hint)
+	}
+	// maskWord itself must not return the raw single char.
+	if got := maskWord("山"); got == "山" || got != "" {
+		t.Fatalf("maskWord(single char) must be empty, got %q", got)
 	}
 }
 
@@ -780,4 +825,91 @@ func TestConcurrentGuesses(t *testing.T) {
 			t.Fatalf("guesses not capped: %d", len(r.round.guesses))
 		}
 	})
+}
+
+// TestGhostRoomReclaimedWhenNeverConnectsWS verifies that a room created over
+// REST but never opened via WebSocket is reclaimed after CreateGrace, so
+// programmatic room spam cannot pin memory forever (review S3).
+func TestGhostRoomReclaimedWhenNeverConnectsWS(t *testing.T) {
+	clk := newFakeClock()
+	m := newMgr(clk, Options{CreateGrace: 25 * time.Millisecond})
+	res, err := m.CreateRoom("幽灵")
+	if err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	if _, ok := m.RoomInfo(res.Code); !ok {
+		t.Fatalf("room should exist immediately after creation")
+	}
+	time.Sleep(120 * time.Millisecond)
+	if _, ok := m.RoomInfo(res.Code); ok {
+		t.Fatalf("ghost room should be reclaimed after the create grace")
+	}
+}
+
+// TestGhostGraceDoesNotReclaimConnectedPlayer verifies the timer does not evict
+// a player that actually connected a WebSocket.
+func TestGhostGraceDoesNotReclaimConnectedPlayer(t *testing.T) {
+	clk := newFakeClock()
+	m := newMgr(clk, Options{CreateGrace: 25 * time.Millisecond})
+	res, err := m.CreateRoom("在线")
+	if err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	attachFake(t, m, res.Code, res.PlayerID) // simulates an open WS (sets sock)
+	time.Sleep(120 * time.Millisecond)
+	if _, ok := m.RoomInfo(res.Code); !ok {
+		t.Fatalf("a connected room must not be reclaimed")
+	}
+}
+
+// TestSingleCharHintBroadcastNeverLeaks is an integration-level check of the WS
+// broadcast path: at 80% the guesser's client must receive a state message whose
+// round.hint reveals the category/length but never the single-character answer.
+func TestSingleCharHintBroadcastNeverLeaks(t *testing.T) {
+	clk := newFakeClock()
+	m := newMgr(clk, Options{})
+	code, res := setupRoom(t, m, 2)
+	startGame(t, m, code, res[0].PlayerID)
+	did := drawerID(t, m, code)
+	var guesserID string
+	for _, r := range res {
+		if r.PlayerID != did {
+			guesserID = r.PlayerID
+		}
+	}
+	// Attach a fake connection for the guesser and force a single-char word.
+	_, _, gc := attachFake(t, m, code, guesserID)
+	withRoom(t, m, code, func(rm *room) {
+		rm.round.word = content.Word{Text: "猫", Category: "动物", Difficulty: 1}
+		rm.round.hint = ""
+	})
+	drainAll(gc) // discard anything queued so far
+	clk.Advance(8000 * time.Millisecond) // 80% of the 10s test round
+	m.TickOnce()
+
+	msgs := drainAll(gc)
+	foundHint := false
+	for _, msg := range msgs {
+		if msg["type"] != "state" {
+			continue
+		}
+		st, _ := msg["state"].(map[string]any)
+		rnd, _ := st["round"].(map[string]any)
+		if rnd == nil {
+			continue
+		}
+		if h, ok := rnd["hint"]; ok && h != nil {
+			hs, _ := h.(string)
+			foundHint = true
+			if strings.Contains(hs, "猫") {
+				t.Fatalf("broadcast hint leaked single-char answer: %q", hs)
+			}
+			if !strings.Contains(hs, "1 个字") {
+				t.Fatalf("expected category/length hint, got %q", hs)
+			}
+		}
+	}
+	if !foundHint {
+		t.Fatalf("expected a hint-bearing state broadcast at 80%%")
+	}
 }

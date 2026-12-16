@@ -4,8 +4,10 @@ import { clearIdentity, saveIdentity, type RoomIdentity } from "@/lib/storage";
 import type { ClientMessage, RoomState } from "@/lib/types";
 
 export interface ConnectCallbacks {
-  onError?: (code: string, message: string) => void;
+  onError?: (code: string, message: string, line?: number, column?: number) => void;
   onKicked?: (reason: string) => void;
+  /** Terminal close (4401/4404/4409) or -1 when reconnection is exhausted. */
+  onTerminal?: (code: number) => void;
   onOpen?: () => void;
 }
 
@@ -54,8 +56,9 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
         });
       },
       onGuessResult: (correct, text) => set({ lastGuess: { correct, text } }),
-      onError: (code, message) => cb?.onError?.(code, message),
+      onError: (code, message, line, column) => cb?.onError?.(code, message, line, column),
       onKicked: (reason) => cb?.onKicked?.(reason),
+      onTerminal: (code) => cb?.onTerminal?.(code),
       onConnState: (connState) => set({ connState }),
       onOpen: () => cb?.onOpen?.(),
     });

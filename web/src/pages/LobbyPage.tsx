@@ -212,7 +212,7 @@ export function LobbyPage() {
         {loading ? (
           <LoadingLobby />
         ) : (
-          <main className="flex flex-1 flex-col gap-6 pb-6">
+          <main className="flex flex-1 flex-col gap-6 pb-28 lg:pb-6">
             <div className="grid flex-1 grid-cols-1 gap-6 lg:grid-cols-3">
               {/* Left: seats */}
               <section className="lg:col-span-2">
@@ -256,33 +256,36 @@ export function LobbyPage() {
               </aside>
             </div>
 
-            {/* Bottom dialogue */}
+            {/* Bottom dialogue — the primary action is duplicated into a fixed
+                bottom bar on phones so 开始游戏 stays reachable with 8 seats. */}
             <div className="mx-auto mt-auto w-full max-w-[960px]">
               <DialoguePanel
                 name="阿龟"
                 actions={
-                  isHost ? (
-                    <ChoiceButton
-                      variant="primary"
-                      icon={canStart ? <Play size={18} /> : <Loader2 size={18} />}
-                      disabled={!canStart}
-                      description={
-                        canStart
-                          ? `${onlineCount} 位画师在线，随时可以开始`
-                          : "至少需要 2 位在线画师才能开始"
-                      }
-                      onClick={startGame}
-                    >
-                      开始游戏
-                    </ChoiceButton>
-                  ) : (
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <div className="flex flex-1 items-center gap-2 rounded-btn border border-indigo/15 bg-night/40 px-4 py-3 text-[14px] text-mist/60">
-                        <Loader2 size={16} className="animate-spin text-indigo-300" />
-                        等待房主开始…
+                  <div className="hidden w-full lg:block">
+                    {isHost ? (
+                      <ChoiceButton
+                        variant="primary"
+                        icon={canStart ? <Play size={18} /> : <Loader2 size={18} />}
+                        disabled={!canStart}
+                        description={
+                          canStart
+                            ? `${onlineCount} 位画师在线，随时可以开始`
+                            : "至少需要 2 位在线画师才能开始"
+                        }
+                        onClick={startGame}
+                      >
+                        开始游戏
+                      </ChoiceButton>
+                    ) : (
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <div className="flex flex-1 items-center gap-2 rounded-btn border border-indigo/15 bg-night/40 px-4 py-3 text-[14px] text-mist/60">
+                          <Loader2 size={16} className="animate-spin text-indigo-300" />
+                          等待房主开始…
+                        </div>
                       </div>
-                    </div>
-                  )
+                    )}
+                  </div>
                 }
               >
                 {isHost
@@ -296,6 +299,31 @@ export function LobbyPage() {
                   <LogOut size={14} /> 离开房间
                 </Button>
               </div>
+            </div>
+
+            {/* Phone-only pinned action bar (keeps 开始游戏 in the first screen). */}
+            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-indigo/20 bg-[rgba(26,32,44,0.92)] px-3 py-2 backdrop-blur lg:hidden">
+              {isHost ? (
+                <div>
+                  <button
+                    type="button"
+                    onClick={startGame}
+                    disabled={!canStart}
+                    className="btn btn-primary w-full justify-center"
+                  >
+                    <Play size={16} /> 开始游戏
+                  </button>
+                  {!canStart && (
+                    <p className="mt-1 text-center text-[11px] text-mist/45">
+                      至少需要 2 位在线画师才能开始
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-2 rounded-btn border border-indigo/15 bg-night/40 px-4 py-2.5 text-[13px] text-mist/60">
+                  <Loader2 size={15} className="animate-spin text-indigo-300" /> 等待房主开始…
+                </div>
+              )}
             </div>
           </main>
         )}
@@ -415,7 +443,7 @@ function SettingsPanel({
 
   return (
     <div className={cn("glass flex flex-col gap-4 p-4", className)}>
-      <SettingRow label="回合时长" hint={`${settings.roundSeconds} 秒`}>
+      <SettingRow label="回合时长" hint={editable ? `${settings.roundSeconds} 秒` : undefined}>
         {editable ? (
           <Stepper
             value={settings.roundSeconds}
@@ -430,7 +458,7 @@ function SettingsPanel({
         )}
       </SettingRow>
 
-      <SettingRow label="指令上限" hint={`${settings.maxCommands} 条`}>
+      <SettingRow label="指令上限" hint={editable ? `${settings.maxCommands} 条` : undefined}>
         {editable ? (
           <Stepper
             value={settings.maxCommands}
@@ -475,7 +503,7 @@ function SettingsPanel({
         )}
       </SettingRow>
 
-      <SettingRow label="换词次数" hint={`${settings.mulligans} 次`}>
+      <SettingRow label="换词次数" hint={editable ? `${settings.mulligans} 次` : undefined}>
         {editable ? (
           <Stepper
             value={settings.mulligans}

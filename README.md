@@ -16,6 +16,7 @@
 - **每日一题**：目标淡墨底图 + 你的笔画对照，提交后给出星级、相似度、覆盖率与参考答案（通过后才解锁）。
 - **作品墙**：每轮结束自动保存作品（指令 + 笔画），可回放、查看源码、复制指令、导出 SVG/PNG。
 - **响应式 + 无障碍**：桌面与手机均可用；键盘可达、`prefers-reduced-motion` 降级。
+- **可选账号体系**：用户名/邮箱 + 密码登录（Argon2id）、服务端会话 Cookie、可选 TOTP 双重验证与恢复码、登录限速与安全日志；游客模式不受影响。
 - **单二进制 + SQLite**：纯 Go SQLite（免 CGO），无 Redis、无任何 AI 依赖。
 
 ## 快速开始
@@ -27,10 +28,30 @@ docker compose up --build
 # 打开 http://localhost:8080
 ```
 
-数据持久化在宿主机 `./data`（SQLite）。
+数据持久化在 Docker **命名卷** `turtle-data`（映射到容器内 `/data`，存 SQLite）。镜像以非 root 用户（uid 10001）运行；命名卷首次创建时会继承镜像内 `/data` 的属主，因此在 Linux 上开箱即用，**无需** `chown`。
 
-> 镜像内以非 root 用户（uid 10001）运行。在 Linux 上如果 `./data` 写入报权限错误，先执行：
-> `sudo chown -R 10001:10001 ./data`
+> 若目录名不是 ASCII（例如中文目录），`docker compose` 无法自动推导项目名，请显式指定：
+> `docker compose -p turtledraw up --build`，此时卷名为 `turtledraw_turtle-data`。
+
+备份与恢复（用一次性 alpine 容器挂载命名卷；`<项目名>` 为 compose 项目名，即 `docker volume ls` 里 `<项目名>_turtle-data` 的前缀）：
+
+```bash
+# 备份到当前目录 turtle-data-backup.tar.gz
+docker run --rm -v <项目名>_turtle-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/turtle-data-backup.tar.gz -C /data .
+
+# 从备份恢复（会先清空卷内数据）
+docker run --rm -v <项目名>_turtle-data:/data -v "$PWD":/backup alpine \
+  sh -c "rm -rf /data/* && tar xzf /backup/turtle-data-backup.tar.gz -C /data"
+```
+
+也可对正在运行的栈用 `docker compose cp turtledraw:/data ./data-backup` 直接拷出目录（备份前建议先停服）。
+
+**改用宿主机目录（bind mount）**：把 `docker-compose.yml` 中的 `turtle-data:/data` 改成 `./data:/data`，并先修正宿主机目录属主（仅此方式需要）：
+
+```bash
+sudo chown -R 10001:10001 ./data
+```
 
 ### 方式二：本地开发
 
@@ -63,6 +84,34 @@ npm run dev            # Vite :5173，代理 /api 与 /ws 到 :8080
 | `DATA_DIR` | `./data` | SQLite 数据库与数据目录（不存在会自动创建） |
 | `WEB_DIR` | `../web/dist` | 前端静态资源目录；不存在时只提供 API |
 | `GAME_TICK_MS` | `250` | 服务端游戏时钟步进（毫秒），主要供测试调快 |
+
+## 账号与安全（可选；游客模式仍可用）
+
+默认游客可用：昵称仅用于本局展示，身份靠浏览器 `sessionStorage` 中的 `playerId + token` 重连。登录账号后，对局战绩、每日题记录与作品归属会关联到账号并支持跨设备；账号为**可选**功能，不阻碍游客直接游玩。
+
+- **注册 / 登录**：用户名 + 邮箱 + 密码；用户名或邮箱均可登录（不区分大小写）；进入房间时昵称默认预填用户名、仍可修改。`ALLOW_REGISTRATION=false` 可关闭注册（管理员仍可用 CLI 重置密码）。
+- **密码**：Argon2id 哈希（OWASP 默认 `m=19456,t=2,p=1`），每用户 16 字节随机盐；口令 10–128 字符、不得全为同一字符、不得包含用户名、不得命中内置常见弱口令表；登录成功时若哈希参数低于当前标准则自动升级。
+- **会话 Cookie**：服务端不透明的 32 字节随机 token，数据库仅存 `SHA-256(token)`；Cookie 名 `td_session`，`HttpOnly; SameSite=Lax; Path=/`，默认 30 天（`SESSION_TTL_DAYS`）。当请求为 HTTPS（或 `TRUST_PROXY=1` 且 `X-Forwarded-Proto=https`）时自动附加 `Secure`。
+- **TOTP 双重验证（可选）**：RFC 6238（HMAC-SHA1、6 位、30 秒、±1 步）；secret 用 AES-256-GCM 加密后存库（密钥来自 `APP_KEY`，否则自动生成 `DATA_DIR/app.key`，权限 0600）；启用时发放 10 个一次性恢复码。
+- **限速与锁定**：注册 5 次/时/IP、登录 20 次/5 分/IP、同一标识连续失败 8 次锁定 15 分钟（含不存在的标识，防枚举）、2FA 挑战 5 次上限、重置 10 次/15 分/IP；超限返回 `429 RATE_LIMITED` 并带 `Retry-After`。
+- **CSRF 与响应头**：`/api/auth/*`、`/api/account/*` 的写请求需带 `X-Requested-With: turtledraw` 且 `Origin` 合法，否则 `403 CSRF_FAILED`；认证类响应 `Cache-Control: no-store`；全站附 `X-Content-Type-Options`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy` 与严格 `CSP`，HTTPS 下附 `HSTS`。
+- **密码重置（可选 SMTP）**：配置 SMTP 后，`POST /api/auth/forgot` 发送一次性重置链接（30 分钟有效、库内仅存哈希、始终返回 `202` 不泄露账号是否存在）；未配置 SMTP 时可用管理员 CLI 处理。
+- **CLI**：`turtledraw reset-password <username>`（交互式读入或 `--password-stdin`；不写入日志；重置哈希、撤销该用户全部会话、写审计）。
+
+### 账号相关环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `ALLOW_REGISTRATION` | `true` | `false` 关闭注册（管理员仍可用 CLI 重置密码） |
+| `COOKIE_SECURE` | `auto` | `auto` / `true` / `false`；`auto` 按 TLS 或可信代理的 `X-Forwarded-Proto=https` 判定 |
+| `TRUST_PROXY` | `0` | `1` 时信任 `X-Forwarded-For` 最左值、`X-Forwarded-Proto`、`X-Forwarded-Host` |
+| `PUBLIC_BASE_URL` | `http://localhost:8080` | 拼重置链接与 Origin 校验的基准 |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | 空 / `587` | 配置后启用邮件重置；`SMTP_FROM` 必填才视为启用 |
+| `SMTP_TLS` | `starttls` | `starttls` / `tls` / `none` |
+| `APP_KEY` | 空 | base64 编码的 32 字节密钥；空则使用/生成 `DATA_DIR/app.key`（权限 0600） |
+| `SESSION_TTL_DAYS` | `30` | 会话有效天数（1–90） |
+
+> **部署建议**：生产环境请在反向代理上启用 HTTPS，并让应用识别到 HTTPS（直连 TLS，或设置 `TRUST_PROXY=1` 且代理传递 `X-Forwarded-Proto: https`）——这样会话 Cookie 会自动带上 `Secure` 并下发 `HSTS`。`TRUST_PROXY` 只应在你确实掌控代理、能覆盖客户端请求头时开启，否则不要信任 `X-Forwarded-*`。
 
 ## 怎么玩
 
@@ -132,6 +181,9 @@ cd server && go vet ./... && go test ./... -count=1
 # 前端类型检查 + 构建
 cd web && npm ci && npm run build
 
+# 前端单元测试（Vitest：每日题本地预览解释器与服务端宏语义对齐）
+cd web && npm test
+
 # 端到端（Playwright，需先启动后端服务）
 cd e2e
 npm ci
@@ -151,12 +203,13 @@ Playwright 默认使用本机已安装的 Chrome（`channel: "chrome"`）；也�
 
 ## 已知限制
 
-- **无账号体系**：昵称仅存内存与展示；身份通过浏览器 `sessionStorage` 保存的 `playerId + token` 重连。
+- **账号为可选**：游客模式无需登录，昵称仅存内存与展示，身份通过浏览器 `sessionStorage` 保存的 `playerId + token` 重连；登录后战绩/每日记录/作品归属账号，详见「账号与安全」。
+- **邮箱验证未实现**：不发送邮箱验证邮件；账号邮箱仅用于登录与（可选）密码重置。
 - **房间在内存中**：服务重启后房间全部丢失（进行中的对局会中断）；作品墙与每日记录存 SQLite，重启后仍在。
 - **SQLite 单文件存储**：单连接串行写入，适合自托管小规模；不是分布式多实例方案。
 - **前端字体本地打包**：不请求外部字体/脚本，无第三方统计。
 - **无外部 AI / 分析**：画作与判定完全由本地解释器与算法完成。
-- **Docker Compose 卷权限**：镜像为非 root 用户，Linux 上 bind mount 的 `./data` 可能需要手动 `chown`。
+- **Docker Compose 数据卷**：默认使用 Docker 命名卷 `turtle-data`，Linux 下开箱即用、无需 `chown`；仅当你改用宿主机 bind mount（`./data:/data`）时才需要 `sudo chown -R 10001:10001 ./data`（镜像以非 root uid 10001 运行）。
 
 ## 致谢与许可建议
 

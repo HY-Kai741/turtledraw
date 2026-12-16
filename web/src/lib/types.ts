@@ -173,6 +173,69 @@ export interface DailySubmitResult {
   solution?: { commands: string } | null;
 }
 
+// ---- Account / Auth (docs/auth-design.md §8) ----
+
+/** Account identity (distinct from the room AuthResponse above). */
+export interface User {
+  id: string;
+  username: string;
+  email: string;
+  twoFactorEnabled: boolean;
+  createdAt: number;
+}
+
+export interface AccountStats {
+  gamesPlayed: number;
+  gamesWon: number;
+  totalScore: number;
+  dailyPassed: number;
+  bestDailyStars: number;
+}
+
+export interface SessionInfo {
+  id: string;
+  createdAt: number;
+  lastSeenAt: number;
+  ip: string;
+  userAgent: string;
+  current: boolean;
+}
+
+export interface AuditEvent {
+  event: string;
+  createdAt: number;
+  ip: string;
+  userAgent: string;
+}
+
+export interface AuthConfig {
+  registrationEnabled: boolean;
+  smtpEnabled: boolean;
+  passwordMinLength: number;
+}
+
+export interface AuthMeResponse {
+  /** null when the visitor is not signed in (guests get a 200, not a 401). */
+  user: User | null;
+  stats: AccountStats | null;
+  recentWorks: GalleryItem[];
+}
+
+export interface RegisterResponse {
+  user: User;
+}
+
+/** Login either signs in directly or asks for a second factor. */
+export type LoginResult =
+  | { user: User; twoFactorRequired?: false }
+  | { twoFactorRequired: true; challengeToken: string };
+
+export interface Setup2faResponse {
+  secret: string;
+  otpauthUri: string;
+  expiresAt: number;
+}
+
 // ---- WebSocket messages ----
 
 export type ClientMessage =

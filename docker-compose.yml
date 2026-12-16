@@ -1,15 +1,31 @@
 services:
   turtledraw:
-    build: .
+    build:
+      context: .
+      args:
+        # Go 模块代理；网络受限时可覆盖，例如：
+        #   GOPROXY=https://goproxy.cn,direct docker compose build
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     image: turtledraw:local
     container_name: turtledraw
     ports:
       - "8080:8080"
     volumes:
-      # SQLite 作品墙 / 每日题的持久化目录
-      - ./data:/data
+      # SQLite 作品墙 / 每日题的持久化目录。
+      # 使用 Docker 命名卷：首次创建时会继承镜像内 /data 的属主（uid 10001），
+      # Linux 宿主机上以非 root 开箱即用，无需手动 chown。
+      - turtle-data:/data
     environment:
       ADDR: ":8080"
       DATA_DIR: "/data"
       WEB_DIR: "/app/web/dist"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  turtle-data:

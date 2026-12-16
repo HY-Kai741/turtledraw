@@ -89,7 +89,7 @@ ALTER TABLE gallery ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
 
 ## 8. REST 协议
 
-公共约定：JSON camelCase；错误 `{error:{code,message}}`；需要登录的端点未认证 → `401 UNAUTHORIZED`「请先登录」；需要 CSRF 的端点缺头/Origin 不匹配 → `403 CSRF_FAILED`。所有认证响应带 `Cache-Control: no-store`。
+公共约定：JSON camelCase；错误 `{error:{code,message}}`；需要登录的端点未认证 → `401 UNAUTHORIZED`「请先登录」（例外：`GET /api/auth/me` 对游客返回 `200` 且 `user:null`，用于前端静默识别登录态）；需要 CSRF 的端点缺头/Origin 不匹配 → `403 CSRF_FAILED`。所有认证响应带 `Cache-Control: no-store`。
 
 ```ts
 interface User { id: string; username: string; email: string; twoFactorEnabled: boolean; createdAt: number; }
@@ -107,7 +107,7 @@ interface AuditEvent { event: string; createdAt: number; ip: string; userAgent: 
 | `POST /api/auth/logout` | 可选+CSRF | — | `204` + 清 Cookie | `CSRF_FAILED` |
 | `POST /api/auth/forgot` | 否+CSRF | `{email}` | `202 {ok:true}`（始终） | `CSRF_FAILED`（超限也 202） |
 | `POST /api/auth/reset` | 否+CSRF | `{token,newPassword}` | `200 {ok:true}` | `RESET_TOKEN_INVALID` 400、`WEAK_PASSWORD` 400、`RATE_LIMITED` 429 |
-| `GET /api/auth/me` | 是 | — | `{user, stats, recentWorks}`（recentWorks 最多 6 条 `GalleryItem`） | `UNAUTHORIZED` 401 |
+| `GET /api/auth/me` | 可选 | — | 已登录：`{user, stats, recentWorks}`（recentWorks 最多 6 条 `GalleryItem`）；**游客：`200 {user:null, stats:null, recentWorks:[]}`**（避免游客每次加载产生 401 控制台噪声；其余 `/api/account/*` 端点未登录仍返回 401） | 仅服务端错误 |
 | `GET /api/account/sessions` | 是 | — | `{sessions: SessionInfo[]}` | `UNAUTHORIZED` |
 | `DELETE /api/account/sessions/{id}` | 是+CSRF | — | `204`（撤销当前会话时清 Cookie） | `NOT_FOUND` 404 |
 | `POST /api/account/sessions/revoke-others` | 是+CSRF | — | `{revoked:number}` | — |

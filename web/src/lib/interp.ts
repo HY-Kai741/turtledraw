@@ -29,8 +29,11 @@ function dir(h: number): [number, number] {
   return [Math.sin(rad), -Math.cos(rad)];
 }
 
+// Match server's math.Round-based round2: half-away-from-zero, and normalise -0.
 function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+  const scaled = n * 100;
+  const r = (scaled < 0 ? -Math.round(-scaled) : Math.round(scaled)) / 100;
+  return r === 0 ? 0 : r;
 }
 
 export function interpretSource(source: string): InterpretOutcome {
@@ -75,8 +78,9 @@ export function interpretCards(cards: CardNode[]): InterpResult {
 
   const pushMacroStroke = (pts: [number, number][]) => {
     endStroke();
+    // Bounds are checked against raw (pre-rounding) coordinates to match the server.
+    pts.forEach((p) => checkBounds(p[0], p[1]));
     const rounded = pts.map((p) => [round2(p[0]), round2(p[1])] as [number, number]);
-    rounded.forEach((p) => checkBounds(p[0], p[1]));
     if (rounded.length >= 2) strokes.push({ color: st.color, width: st.width, points: rounded });
   };
 
@@ -158,29 +162,29 @@ export function interpretCards(cards: CardNode[]): InterpResult {
           const pts: [number, number][] = [];
           let px = st.x;
           let py = st.y;
-          let ph = st.h;
+          let ph = (st.h * Math.PI) / 180;
           pts.push([px, py]);
           for (let i = 0; i < sides; i++) {
-            const [dx, dy] = dir(ph);
-            px += dx * len;
-            py += dy * len;
+            px += Math.sin(ph) * len;
+            py += -Math.cos(ph) * len;
             pts.push([px, py]);
-            ph += 360 / sides;
+            ph += (2 * Math.PI) / sides;
           }
+          // Close exactly to avoid float drift; macro leaves state unchanged.
+          pts[sides] = pts[0];
           pushMacroStroke(pts);
-          st.x = px;
-          st.y = py;
-          st.h = ph;
           break;
         }
         case "star": {
           const r = card.amount ?? 0;
+          const inner = r * 0.381966;
           const pts: [number, number][] = [];
           const cx = st.x;
           const cy = st.y;
-          for (let i = 0; i < 5; i++) {
-            const a = (-90 + i * 144) * (Math.PI / 180);
-            pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+          for (let k = 0; k < 10; k++) {
+            const rad = k % 2 === 1 ? inner : r;
+            const ang = -Math.PI / 2 + (k * Math.PI) / 5;
+            pts.push([cx + rad * Math.cos(ang), cy + rad * Math.sin(ang)]);
           }
           pts.push(pts[0]);
           pushMacroStroke(pts);

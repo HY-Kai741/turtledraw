@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { LogIn, Users, CalendarDays, Images, ArrowRight, Loader2 } from "lucide-react";
 import { SceneStage } from "@/components/ui/SceneStage";
@@ -11,6 +11,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { api, errorMessage } from "@/lib/api";
 import { saveIdentity } from "@/lib/storage";
 import { useRoomStore } from "@/store/room";
+import { useAuthStore } from "@/store/auth";
 
 type FormMode = "none" | "create" | "join";
 
@@ -19,6 +20,7 @@ export function HomePage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const setIdentity = useRoomStore((s) => s.setIdentity);
+  const authUser = useAuthStore((s) => s.user);
 
   const [searchParams] = useSearchParams();
   const roomParam = searchParams.get("room");
@@ -31,6 +33,16 @@ export function HomePage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const validNickname = nickname.trim().length >= 1 && nickname.trim().length <= 16;
+
+  // Signed-in players get their username pre-filled once, still editable.
+  const prefilledNickname = useRef(false);
+  useEffect(() => {
+    if (prefilledNickname.current || !authUser) return;
+    if (nickname.trim() === "") {
+      setNickname(authUser.username.slice(0, 16));
+    }
+    prefilledNickname.current = true;
+  }, [authUser, nickname]);
 
   const enterRoom = (result: {
     code: string;

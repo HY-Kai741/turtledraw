@@ -307,6 +307,7 @@ func (m *Manager) handleStartGame(rm *room, p *player) {
 	rm.round = nil
 	rm.lastRound = nil
 	rm.usedWords = map[string]bool{}
+	rm.resultsSaved = false
 	rm.beginRoundLocked(0)
 	m.log.Info("game started", "code", rm.code, "players", len(ids))
 	m.broadcastLocked(rm)
@@ -486,6 +487,7 @@ func (m *Manager) handlePlayAgain(rm *room, p *player) {
 	rm.roundNumber = 0
 	rm.roundEndsAt = 0
 	rm.usedWords = map[string]bool{}
+	rm.resultsSaved = false
 	rm.totalRounds = len(rm.players)
 	if len(rm.players) == 0 {
 		delete(m.rooms, rm.code)

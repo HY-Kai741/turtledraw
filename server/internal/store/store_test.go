@@ -116,18 +116,18 @@ func TestDailyStatsAndClient(t *testing.T) {
 	if stats.BestCommands == nil || *stats.BestCommands != 15 {
 		t.Fatalf("bestCommands = %v, want 15", stats.BestCommands)
 	}
-	passed, best, err := st.ClientDaily(day, "a")
+	passed, best, err := st.ClientDaily(day, "a", "")
 	if err != nil || !passed || best == nil || *best != 15 {
 		t.Fatalf("ClientDaily a = %v %v err=%v", passed, best, err)
 	}
-	passed, best, _ = st.ClientDaily(day, "b")
+	passed, best, _ = st.ClientDaily(day, "b", "")
 	if passed || best != nil {
 		t.Fatalf("client b should have no pass: %v %v", passed, best)
 	}
-	if ok, _ := st.HasPassed(day, "b"); ok {
+	if ok, _ := st.HasPassed(day, "b", ""); ok {
 		t.Fatalf("b should not have passed")
 	}
-	if ok, _ := st.HasPassed(day, "c"); !ok {
+	if ok, _ := st.HasPassed(day, "c", ""); !ok {
 		t.Fatalf("c should have passed")
 	}
 	// Empty day has zero stats and nil best.

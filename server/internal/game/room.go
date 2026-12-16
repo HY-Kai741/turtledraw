@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -22,6 +23,10 @@ type player struct {
 	sock       *client
 	joinedAt   int64
 	hasGuessed bool
+	// userID links the player to a logged-in account (empty for guests). It is
+	// never included in any public snapshot.
+	userID    string
+	joinOrder int
 
 	graceTimer  *time.Timer
 	createTimer *time.Timer
@@ -74,6 +79,8 @@ type room struct {
 	usedWords   map[string]bool
 	runSeq      int
 	createdAt   int64
+	// resultsSaved guards one game_results write per game.
+	resultsSaved bool
 }
 
 // --- lookups ---
@@ -393,6 +400,7 @@ func (rm *room) endRoundLocked(reason string, thenGameOver bool) {
 	if thenGameOver {
 		rm.phase = PhaseGameOver
 		rm.roundEndsAt = 0
+		rm.writeResultsLocked()
 		rm.mgr.log.Info("game over", "code", rm.code)
 		rm.mgr.broadcastLocked(rm)
 		return
@@ -423,8 +431,55 @@ func (rm *room) gameOverLocked() {
 	if rm.round != nil {
 		rm.round.endsAt = 0
 	}
+	rm.writeResultsLocked()
 	rm.mgr.log.Info("game over", "code", rm.code)
 	rm.mgr.broadcastLocked(rm)
+}
+
+// writeResultsLocked records one game_results row per account-bound player.
+// Ranking is score-descending with join order as the tie-breaker; playerCount is
+// the number of players when the game started (totalRounds). Guarded so each
+// game writes results exactly once.
+func (rm *room) writeResultsLocked() {
+	if rm.resultsSaved {
+		return
+	}
+	rm.resultsSaved = true
+	if rm.mgr.gallery == nil {
+		return
+	}
+	ordered := append([]*player(nil), rm.players...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].score != ordered[j].score {
+			return ordered[i].score > ordered[j].score
+		}
+		return ordered[i].joinOrder < ordered[j].joinOrder
+	})
+	playerCount := rm.totalRounds
+	if playerCount <= 0 {
+		playerCount = len(rm.players)
+	}
+	now := rm.mgr.nowMs()
+	results := make([]store.GameResult, 0, len(ordered))
+	for i, p := range ordered {
+		if p.userID == "" {
+			continue
+		}
+		results = append(results, store.GameResult{
+			UserID:      p.userID,
+			RoomCode:    rm.code,
+			Score:       p.score,
+			Rank:        i + 1,
+			PlayerCount: playerCount,
+			CreatedAt:   now,
+		})
+	}
+	if len(results) == 0 {
+		return
+	}
+	if err := rm.mgr.gallery.SaveGameResults(results); err != nil {
+		rm.mgr.log.Error("save game results failed", "code", rm.code, "err", err)
+	}
 }
 
 // forceGameOverLocked ends the game because too few players remain online.
@@ -444,6 +499,10 @@ func (rm *room) maybeSaveGalleryLocked(r *round, reason string) {
 		return
 	}
 	drawerName := rm.nicknameLocked(r.drawerID)
+	drawerUID := ""
+	if dp := rm.playerByIDLocked(r.drawerID); dp != nil {
+		drawerUID = dp.userID
+	}
 	item := store.GalleryItem{
 		ID:           "g_" + rm.mgr.randHex(8),
 		Word:         r.word.Text,
@@ -453,6 +512,7 @@ func (rm *room) maybeSaveGalleryLocked(r *round, reason string) {
 		Strokes:      r.canvas.strokes,
 		CommandCount: r.canvas.commandCount,
 		CreatedAt:    rm.mgr.nowMs(),
+		UserID:       drawerUID,
 	}
 	if err := rm.mgr.gallery.SaveGallery(item); err != nil {
 		rm.mgr.log.Error("save gallery failed", "code", rm.code, "err", err)

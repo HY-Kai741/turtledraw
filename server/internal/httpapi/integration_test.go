@@ -15,13 +15,43 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"turtledraw/internal/auth"
 	"turtledraw/internal/content"
 	"turtledraw/internal/game"
 	"turtledraw/internal/httpapi"
 	"turtledraw/internal/store"
 )
 
+// testAuthService builds an auth service with cheap params for fast tests.
+func testAuthService(t *testing.T, st *store.Store, logger *slog.Logger) *auth.Service {
+	t.Helper()
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	cipher, err := auth.NewSecretCipher(key)
+	if err != nil {
+		t.Fatalf("cipher: %v", err)
+	}
+	return auth.NewService(auth.Config{
+		Store:               st,
+		Argon2:              auth.TestArgon2Params,
+		Limiter:             auth.NewLimiter(nil),
+		Cipher:              cipher,
+		PublicBaseURL:       "http://example.com",
+		RegistrationEnabled: true,
+		SessionTTL:          time.Hour,
+		Logger:              logger,
+	})
+}
+
 func newServer(t *testing.T) (*httptest.Server, *game.Manager, *store.Store) {
+	t.Helper()
+	ts, mgr, st, _ := newServerWithAuth(t)
+	return ts, mgr, st
+}
+
+func newServerWithAuth(t *testing.T) (*httptest.Server, *game.Manager, *store.Store, *auth.Service) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -38,11 +68,16 @@ func newServer(t *testing.T) (*httptest.Server, *game.Manager, *store.Store) {
 	t.Cleanup(cancel)
 	go mgr.Start(ctx)
 
+	svc := testAuthService(t, st, logger)
 	webDir := filepath.Join(t.TempDir(), "nope")
-	srv := httpapi.New(mgr, st, webDir, logger)
+	srv := httpapi.New(mgr, st, webDir, logger, svc, httpapi.Config{
+		CookieSecure:  "false",
+		PublicBaseURL: "http://example.com",
+		SessionTTL:    time.Hour,
+	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() { ts.Close(); st.Close() })
-	return ts, mgr, st
+	return ts, mgr, st, svc
 }
 
 func postJSON(t *testing.T, url string, body any) (int, map[string]any) {

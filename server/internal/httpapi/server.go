@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"turtledraw/internal/auth"
 	"turtledraw/internal/content"
 	"turtledraw/internal/daily"
 	"turtledraw/internal/game"
@@ -24,21 +25,34 @@ import (
 // Version is reported by /api/meta.
 const Version = "1.0.0"
 
-// Server wires the HTTP handlers to the game manager and the store.
+// Config carries the runtime settings the HTTP layer needs.
+type Config struct {
+	CookieSecure  string // "auto" | "true" | "false"
+	TrustProxy    bool
+	PublicBaseURL string
+	SessionTTL    time.Duration
+}
+
+// Server wires the HTTP handlers to the game manager, store and auth service.
 type Server struct {
 	mgr    *game.Manager
 	store  *store.Store
 	webDir string
 	log    *slog.Logger
+	auth   *auth.Service
+	cfg    Config
 }
 
 // New builds a Server. webDir may point to a directory that does not exist yet;
 // in that case only the API is served.
-func New(mgr *game.Manager, st *store.Store, webDir string, logger *slog.Logger) *Server {
+func New(mgr *game.Manager, st *store.Store, webDir string, logger *slog.Logger, authSvc *auth.Service, cfg Config) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{mgr: mgr, store: st, webDir: webDir, log: logger}
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = 30 * 24 * time.Hour
+	}
+	return &Server{mgr: mgr, store: st, webDir: webDir, log: logger, auth: authSvc, cfg: cfg}
 }
 
 // Handler returns the root HTTP handler.
@@ -49,13 +63,33 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms", s.handleCreateRoom)
 	mux.HandleFunc("POST /api/rooms/{code}/join", s.handleJoinRoom)
 	mux.HandleFunc("GET /api/rooms/{code}", s.handleRoomInfo)
+
+	mux.HandleFunc("GET /api/auth/config", s.handleAuthConfig)
+	mux.Handle("POST /api/auth/register", s.csrf(http.HandlerFunc(s.handleRegister)))
+	mux.Handle("POST /api/auth/login", s.csrf(http.HandlerFunc(s.handleLogin)))
+	mux.Handle("POST /api/auth/login/2fa", s.csrf(http.HandlerFunc(s.handleLogin2FA)))
+	mux.Handle("POST /api/auth/logout", s.csrf(http.HandlerFunc(s.handleLogout)))
+	mux.Handle("POST /api/auth/forgot", s.csrf(http.HandlerFunc(s.handleForgot)))
+	mux.Handle("POST /api/auth/reset", s.csrf(http.HandlerFunc(s.handleReset)))
+	mux.HandleFunc("GET /api/auth/me", s.handleMe)
+
+	mux.HandleFunc("GET /api/account/sessions", s.handleListSessions)
+	mux.Handle("DELETE /api/account/sessions/{id}", s.csrf(http.HandlerFunc(s.handleRevokeSession)))
+	mux.Handle("POST /api/account/sessions/revoke-others", s.csrf(http.HandlerFunc(s.handleRevokeOthers)))
+	mux.Handle("POST /api/account/password", s.csrf(http.HandlerFunc(s.handleChangePassword)))
+	mux.HandleFunc("GET /api/account/audit", s.handleAudit)
+	mux.Handle("POST /api/account/2fa/setup", s.csrf(http.HandlerFunc(s.handle2FASetup)))
+	mux.Handle("POST /api/account/2fa/enable", s.csrf(http.HandlerFunc(s.handle2FAEnable)))
+	mux.Handle("POST /api/account/2fa/disable", s.csrf(http.HandlerFunc(s.handle2FADisable)))
+	mux.Handle("POST /api/account/delete", s.csrf(http.HandlerFunc(s.handleDeleteAccount)))
+
 	mux.HandleFunc("GET /api/daily", s.handleDailyGet)
 	mux.HandleFunc("POST /api/daily/submit", s.handleDailySubmit)
 	mux.HandleFunc("GET /api/daily/solution", s.handleDailySolution)
 	mux.HandleFunc("GET /api/gallery", s.handleGalleryList)
 	mux.HandleFunc("GET /api/gallery/{id}", s.handleGalleryGet)
 	mux.HandleFunc("GET /ws", s.mgr.ServeWS)
-	return s.withStatic(mux)
+	return s.withSecurity(s.withStatic(mux))
 }
 
 func (s *Server) withStatic(api http.Handler) http.Handler {
@@ -150,7 +184,8 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "请求格式不正确")
 		return
 	}
-	res, err := s.mgr.CreateRoom(body.Nickname)
+	userID := s.currentUserID(r)
+	res, err := s.mgr.CreateRoom(body.Nickname, userID)
 	if err != nil {
 		s.writeGameError(w, err)
 		return
@@ -167,7 +202,8 @@ func (s *Server) handleJoinRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "请求格式不正确")
 		return
 	}
-	res, err := s.mgr.JoinRoom(code, body.Nickname)
+	userID := s.currentUserID(r)
+	res, err := s.mgr.JoinRoom(code, body.Nickname, userID)
 	if err != nil {
 		s.writeGameError(w, err)
 		return
@@ -223,6 +259,7 @@ type dailyToday struct {
 func (s *Server) handleDailyGet(w http.ResponseWriter, r *http.Request) {
 	dateStr := r.URL.Query().Get("date")
 	clientID := r.URL.Query().Get("clientId")
+	userID := s.currentUserID(r)
 	problem, idx, err := content.ProblemForDate(dateStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_DATE", "日期格式应为 YYYY-MM-DD")
@@ -235,7 +272,7 @@ func (s *Server) handleDailyGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "服务器内部错误")
 		return
 	}
-	youPassed, yourBest, _ := s.store.ClientDaily(day, clientID)
+	youPassed, yourBest, _ := s.store.ClientDaily(day, clientID, userID)
 	var sol *solution
 	if youPassed {
 		sol = &solution{Commands: problem.Commands}
@@ -282,6 +319,7 @@ func (s *Server) handleDailySubmit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "请求格式不正确")
 		return
 	}
+	userID := s.currentUserID(r)
 	day := dayFor(body.Date)
 	problem, _, err := content.ProblemForDate(body.Date)
 	if err != nil {
@@ -300,6 +338,7 @@ func (s *Server) handleDailySubmit(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.AddDailyAttempt(store.DailyAttempt{
 		Day:          day,
 		ClientID:     body.ClientID,
+		UserID:       userID,
 		Commands:     body.Commands,
 		Passed:       jr.Pass,
 		Stars:        jr.Stars,
@@ -311,7 +350,7 @@ func (s *Server) handleDailySubmit(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		s.log.Error("daily attempt save", "err", err)
 	}
-	_, yourBest, _ := s.store.ClientDaily(day, body.ClientID)
+	_, yourBest, _ := s.store.ClientDaily(day, body.ClientID, userID)
 	var sol *solution
 	if jr.Pass {
 		sol = &solution{Commands: problem.Commands}
@@ -337,13 +376,14 @@ func (s *Server) handleDailySubmit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDailySolution(w http.ResponseWriter, r *http.Request) {
 	dateStr := r.URL.Query().Get("date")
 	clientID := r.URL.Query().Get("clientId")
+	userID := s.currentUserID(r)
 	problem, _, err := content.ProblemForDate(dateStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_DATE", "日期格式应为 YYYY-MM-DD")
 		return
 	}
 	day := dayFor(dateStr)
-	passed, herr := s.store.HasPassed(day, clientID)
+	passed, herr := s.store.HasPassed(day, clientID, userID)
 	if herr != nil {
 		s.log.Error("daily hasPassed", "err", herr)
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "服务器内部错误")

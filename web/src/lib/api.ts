@@ -1,29 +1,40 @@
 import type {
+  AuditEvent,
+  AuthConfig,
+  AuthMeResponse,
   AuthResponse,
   DailyResponse,
   DailySubmitResult,
   GalleryItem,
   GalleryResponse,
+  LoginResult,
   MetaResponse,
+  RegisterResponse,
   RoomBrief,
+  SessionInfo,
+  Setup2faResponse,
+  User,
 } from "./types";
 
 /** Normalized API error carrying the protocol error code + readable message. */
 export class ApiError extends Error {
   code: string;
   status: number;
-  constructor(code: string, message: string, status = 0) {
+  /** Seconds to wait, parsed from a `Retry-After` response header when present. */
+  retryAfterSec?: number;
+  constructor(code: string, message: string, status = 0, retryAfterSec?: number) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.retryAfterSec = retryAfterSec;
   }
 }
 
 const DEFAULT_TIMEOUT = 12000;
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   timeout?: number;
   signal?: AbortSignal;
@@ -40,11 +51,15 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     else opts.signal.addEventListener("abort", () => controller.abort(), { once: true });
   }
 
+  const headers: Record<string, string> = { "X-Requested-With": "turtledraw" };
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
       method: opts.method ?? "GET",
-      headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers,
+      credentials: "same-origin",
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: controller.signal,
     });
@@ -73,10 +88,16 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       data && typeof data === "object" && "error" in data
         ? (data as { error?: { code?: string; message?: string } }).error
         : undefined;
+    const retryHeader = res.headers.get("Retry-After");
+    const retryAfterSec =
+      retryHeader != null && retryHeader.trim() !== "" && !Number.isNaN(Number(retryHeader))
+        ? Math.max(0, Number(retryHeader))
+        : undefined;
     throw new ApiError(
       errObj?.code ?? `HTTP_${res.status}`,
       errObj?.message ?? `请求失败（${res.status}）`,
       res.status,
+      retryAfterSec,
     );
   }
 
@@ -129,6 +150,91 @@ export const api = {
 
   getGalleryItem(id: string, signal?: AbortSignal): Promise<GalleryItem> {
     return request<GalleryItem>(`/gallery/${encodeURIComponent(id)}`, { signal });
+  },
+
+  // ---- Auth (docs/auth-design.md §8) ----
+
+  getAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
+    return request<AuthConfig>("/auth/config", { signal });
+  },
+
+  register(payload: { username: string; email: string; password: string }): Promise<RegisterResponse> {
+    return request<RegisterResponse>("/auth/register", { method: "POST", body: payload });
+  },
+
+  login(payload: { identifier: string; password: string }): Promise<LoginResult> {
+    return request<LoginResult>("/auth/login", { method: "POST", body: payload });
+  },
+
+  login2fa(payload: { challengeToken: string; code: string }): Promise<{ user: User }> {
+    return request<{ user: User }>("/auth/login/2fa", { method: "POST", body: payload });
+  },
+
+  logout(): Promise<void> {
+    return request<void>("/auth/logout", { method: "POST" });
+  },
+
+  forgotPassword(email: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("/auth/forgot", { method: "POST", body: { email } });
+  },
+
+  resetPassword(token: string, newPassword: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("/auth/reset", {
+      method: "POST",
+      body: { token, newPassword },
+    });
+  },
+
+  getMe(signal?: AbortSignal): Promise<AuthMeResponse> {
+    return request<AuthMeResponse>("/auth/me", { signal });
+  },
+
+  getSessions(signal?: AbortSignal): Promise<{ sessions: SessionInfo[] }> {
+    return request<{ sessions: SessionInfo[] }>("/account/sessions", { signal });
+  },
+
+  revokeSession(id: string): Promise<void> {
+    return request<void>(`/account/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  revokeOtherSessions(): Promise<{ revoked: number }> {
+    return request<{ revoked: number }>("/account/sessions/revoke-others", { method: "POST" });
+  },
+
+  changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("/account/password", {
+      method: "POST",
+      body: { currentPassword, newPassword },
+    });
+  },
+
+  getAudit(limit = 20, signal?: AbortSignal): Promise<{ events: AuditEvent[] }> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    return request<{ events: AuditEvent[] }>(`/account/audit?${params.toString()}`, { signal });
+  },
+
+  setup2fa(): Promise<Setup2faResponse> {
+    return request<Setup2faResponse>("/account/2fa/setup", { method: "POST" });
+  },
+
+  enable2fa(code: string): Promise<{ recoveryCodes: string[] }> {
+    return request<{ recoveryCodes: string[] }>("/account/2fa/enable", {
+      method: "POST",
+      body: { code },
+    });
+  },
+
+  disable2fa(password: string, code: string): Promise<void> {
+    return request<void>("/account/2fa/disable", {
+      method: "POST",
+      body: { password, code },
+    });
+  },
+
+  deleteAccount(password: string, code?: string): Promise<void> {
+    const body: { password: string; code?: string } = { password };
+    if (code != null && code !== "") body.code = code;
+    return request<void>("/account/delete", { method: "POST", body });
   },
 };
 

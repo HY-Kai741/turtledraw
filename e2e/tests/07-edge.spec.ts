@@ -11,7 +11,8 @@ import {
 const uniq = () => Math.floor(Math.random() * 1e6).toString(36);
 
 const SERVER_DIR = path.resolve(process.cwd(), "../server");
-const SERVER_EXE = path.join(SERVER_DIR, "bin", "turtledraw.exe");
+const SERVER_EXE =
+  process.env.TURTLEDRAW_SERVER_EXE || path.join(SERVER_DIR, "bin", "turtledraw.exe");
 
 function findServerPid(): number | null {
   const out = execSync("netstat -ano", { encoding: "utf8" });

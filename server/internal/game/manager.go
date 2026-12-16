@@ -36,6 +36,18 @@ type GalleryRecorder interface {
 	SaveGallery(item store.GalleryItem) error
 }
 
+// ResultsRecorder persists per-user game results. *store.Store implements it.
+type ResultsRecorder interface {
+	SaveGameResults(results []store.GameResult) error
+}
+
+// Recorder combines the persistence hooks the manager needs. *store.Store
+// satisfies it.
+type Recorder interface {
+	GalleryRecorder
+	ResultsRecorder
+}
+
 // Options configures the manager. Zero fields fall back to protocol defaults;
 // the duration overrides exist purely so tests can run fast.
 type Options struct {
@@ -77,13 +89,14 @@ type Manager struct {
 	mu      sync.Mutex
 	rooms   map[string]*room
 	opts    Options
-	gallery GalleryRecorder
+	gallery Recorder
 	log     *slog.Logger
 	rng     *mrand.Rand
+	joinSeq int
 }
 
 // New creates a Manager.
-func New(opts Options, gallery GalleryRecorder, logger *slog.Logger) *Manager {
+func New(opts Options, gallery Recorder, logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -113,8 +126,9 @@ func (m *Manager) Start(ctx context.Context) {
 func (m *Manager) now() time.Time { return m.opts.Now() }
 func (m *Manager) nowMs() int64   { return m.now().UnixMilli() }
 
-// CreateRoom creates a room with the creator as host.
-func (m *Manager) CreateRoom(nickname string) (*CreateResult, error) {
+// CreateRoom creates a room with the creator as host. An optional userID binds
+// the player to a logged-in account (used for game-result attribution).
+func (m *Manager) CreateRoom(nickname string, userID ...string) (*CreateResult, error) {
 	nick, err := sanitizeNickname(nickname)
 	if err != nil {
 		return nil, err
@@ -129,6 +143,8 @@ func (m *Manager) CreateRoom(nickname string) (*CreateResult, error) {
 		token:     m.randHex(16),
 		connected: true,
 		joinedAt:  m.nowMs(),
+		userID:    firstOrEmpty(userID),
+		joinOrder: m.nextJoinOrderLocked(),
 	}
 	rm := &room{
 		mgr:       m,
@@ -147,8 +163,9 @@ func (m *Manager) CreateRoom(nickname string) (*CreateResult, error) {
 	return rm.createResultLocked(p.id), nil
 }
 
-// JoinRoom joins an existing lobby room.
-func (m *Manager) JoinRoom(code, nickname string) (*CreateResult, error) {
+// JoinRoom joins an existing lobby room. An optional userID binds the player to
+// a logged-in account.
+func (m *Manager) JoinRoom(code, nickname string, userID ...string) (*CreateResult, error) {
 	nick, err := sanitizeNickname(nickname)
 	if err != nil {
 		return nil, err
@@ -173,6 +190,8 @@ func (m *Manager) JoinRoom(code, nickname string) (*CreateResult, error) {
 		token:     m.randHex(16),
 		connected: true,
 		joinedAt:  m.nowMs(),
+		userID:    firstOrEmpty(userID),
+		joinOrder: m.nextJoinOrderLocked(),
 	}
 	rm.players = append(rm.players, p)
 	rm.totalRounds = len(rm.players)
@@ -227,6 +246,22 @@ func (m *Manager) newCodeLocked() string {
 }
 
 func (m *Manager) newIDLocked() string { return "p_" + m.randHex(6) }
+
+// nextJoinOrderLocked returns a monotonically increasing join sequence number
+// used as the stable tie-breaker for final rankings.
+func (m *Manager) nextJoinOrderLocked() int {
+	m.joinSeq++
+	return m.joinSeq
+}
+
+// firstOrEmpty returns the first element of s, or "" if empty. It lets callers
+// pass an optional userID variadically.
+func firstOrEmpty(s []string) string {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return ""
+}
 
 func (m *Manager) randHex(n int) string {
 	b := make([]byte, n)

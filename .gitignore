@@ -1,0 +1,14 @@
+node_modules/
+web/dist/
+server/bin/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+playwright-report/
+test-results/
+.DS_Store
+*.exe
+coverage/

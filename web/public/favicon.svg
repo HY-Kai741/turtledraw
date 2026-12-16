@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="龟画">
+  <defs>
+    <linearGradient id="td-bg" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#1c2346" />
+      <stop offset="100%" stop-color="#0f1428" />
+    </linearGradient>
+    <radialGradient id="td-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="td-shell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8285f7" />
+      <stop offset="52%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#4a41d6" />
+    </linearGradient>
+    <linearGradient id="td-nib" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#dfe3fb" />
+    </linearGradient>
+  </defs>
+
+  <!-- 深色圆角底 -->
+  <rect x="0" y="0" width="64" height="64" rx="15" fill="url(#td-bg)" />
+  <circle cx="46" cy="18" r="26" fill="url(#td-glow)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#6366f1" stroke-opacity="0.25" stroke-width="1.5" />
+
+  <!-- LogoMark（48 视图，缩放到 8..56 区域） -->
+  <g transform="translate(8 8)">
+    <circle cx="8.6" cy="30.5" r="4.7" fill="#4954a6" />
+    <circle cx="7.6" cy="29.4" r="1" fill="#0f1430" opacity="0.75" />
+
+    <path d="M7 36 C7 22.5 15.5 13 24 13 C32.5 13 41 22.5 41 36 Z" fill="url(#td-shell)" />
+    <path d="M7 36 H41" stroke="#f7fafc" stroke-opacity="0.55" stroke-width="1.8" stroke-linecap="round" />
+    <g stroke="#f7fafc" stroke-opacity="0.4" stroke-width="1.2" stroke-linecap="round" fill="none">
+      <path d="M24 13 V36" />
+      <path d="M24 13 C18.5 20 16.5 28 16 36" />
+      <path d="M24 13 C29.5 20 31.5 28 32 36" />
+    </g>
+
+    <path
+      d="M24 3 L31 13 L28 22 L24 24.5 L20 22 L17 13 Z"
+      fill="url(#td-nib)"
+      stroke="#4f46e5"
+      stroke-width="1.3"
+      stroke-linejoin="round"
+    />
+    <line x1="24" y1="11" x2="24" y2="19.5" stroke="#4f46e5" stroke-width="1" stroke-linecap="round" />
+    <circle cx="24" cy="20.8" r="1.5" fill="#ec4899" />
+  </g>
+</svg>

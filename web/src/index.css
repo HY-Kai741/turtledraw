@@ -1,0 +1,384 @@
+@import "@fontsource/lora/400.css";
+@import "@fontsource/lora/500.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/700.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Colors */
+  --color-night-slate: #1a202c;
+  --color-mist: #f7fafc;
+  --color-indigo: #6366f1;
+  --color-heart-pink: #ec4899;
+  --color-trust-green: #10b981;
+  --color-magenta: #d948bb;
+
+  /* Typography */
+  --font-serif: "Lora", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  --text-display: 44px;
+  --leading-display: 1.3;
+  --text-heading: 32px;
+  --leading-heading: 1.35;
+  --text-subheading: 24px;
+  --leading-subheading: 1.4;
+  --text-body-lg: 20px;
+  --leading-body-lg: 1.8;
+  --text-body: 16px;
+  --leading-body: 1.8;
+  --text-label: 13px;
+  --leading-label: 1.4;
+  --tracking-label: 0.08em;
+
+  /* Spacing */
+  --spacing-unit: 8px;
+  --page-max-width: 1120px;
+  --section-gap: 64px;
+  --card-padding: 32px;
+  --element-gap: 16px;
+
+  /* Radius */
+  --radius-cards: 12px;
+  --radius-buttons: 8px;
+  --radius-nameplates: 6px;
+  --radius-pills: 999px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background-color: #1a202c;
+    color: #f7fafc;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  #root {
+    min-height: 100vh;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    margin: 0;
+  }
+  ::selection {
+    background: rgba(99, 102, 241, 0.4);
+    color: #fff;
+  }
+  :focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+  }
+  input, textarea, select, button {
+    font-family: inherit;
+  }
+  /* Keep long words from blowing out narrow layouts */
+  p, span, h1, h2, h3, h4, label, div {
+    overflow-wrap: anywhere;
+  }
+}
+
+@layer components {
+  /* ---- Scrollbar ---- */
+  .thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(99, 102, 241, 0.4) transparent;
+  }
+  .thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+  .thin-scroll::-webkit-scrollbar-thumb {
+    background: rgba(99, 102, 241, 0.35);
+    border-radius: 999px;
+  }
+  .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---- Surfaces ---- */
+  .glass {
+    background: rgba(26, 32, 44, 0.72);
+    border: 1px solid rgba(99, 102, 241, 0.2);
+    border-radius: var(--radius-cards);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .paper {
+    background-color: #f7fafc;
+    background-image: radial-gradient(rgba(26, 32, 44, 0.05) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  /* ---- L-shaped corner lines ---- */
+  .l-corners {
+    position: relative;
+  }
+  .l-corners::before,
+  .l-corners::after {
+    content: "";
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    pointer-events: none;
+    border-color: rgba(99, 102, 241, 0.4);
+    border-style: solid;
+    border-width: 0;
+  }
+  .l-corners::before {
+    top: 12px;
+    left: 12px;
+    border-top-width: 1px;
+    border-left-width: 1px;
+  }
+  .l-corners::after {
+    bottom: 12px;
+    right: 12px;
+    border-bottom-width: 1px;
+    border-right-width: 1px;
+  }
+
+  /* ---- Dialogue panel ---- */
+  .dialogue-panel {
+    position: relative;
+    background: rgba(26, 32, 44, 0.85);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: var(--radius-cards);
+    border: 1px solid rgba(99, 102, 241, 0.2);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    transition: border-color 0.25s ease, transform 0.25s ease;
+  }
+  .dialogue-panel:hover {
+    border-color: rgba(99, 102, 241, 0.4);
+    transform: translateY(-2px);
+  }
+
+  /* ---- Nameplate ---- */
+  .nameplate {
+    display: inline-block;
+    background: linear-gradient(90deg, #6366f1, #4f46e5);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    padding: 6px 24px;
+    border-radius: 6px 6px 6px 0;
+    box-shadow: 0 4px 10px rgba(99, 102, 241, 0.3);
+    white-space: nowrap;
+  }
+
+  /* ---- Choice button ---- */
+  .choice-btn {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    padding: 16px 32px;
+    border-radius: var(--radius-buttons);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    background: rgba(26, 32, 44, 0.6);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #f7fafc;
+    font-family: var(--font-sans);
+    font-size: 18px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.25s ease, border-color 0.25s ease, transform 0.2s ease,
+      box-shadow 0.25s ease;
+  }
+  .choice-btn::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.05) 50%,
+      transparent 100%
+    );
+    transform: translateX(-110%);
+    pointer-events: none;
+  }
+  .choice-btn:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(99, 102, 241, 0.6);
+    transform: translateY(-2px);
+  }
+  .choice-btn:hover:not(:disabled)::after {
+    transform: translateX(110%);
+    transition: transform 0.7s ease;
+  }
+  .choice-btn:active:not(:disabled) {
+    transform: translateX(8px);
+  }
+  .choice-btn.primary {
+    background: linear-gradient(90deg, #6366f1, #4f46e5);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #fff;
+  }
+  .choice-btn.primary:hover:not(:disabled) {
+    background: linear-gradient(90deg, #7174f5, #5b52ea);
+  }
+  .choice-btn.ghost {
+    background: rgba(26, 32, 44, 0.35);
+  }
+  .choice-btn.danger {
+    border-color: rgba(236, 72, 153, 0.4);
+    color: #f9a8d4;
+  }
+  .choice-btn.danger:hover:not(:disabled) {
+    background: rgba(236, 72, 153, 0.16);
+    border-color: rgba(236, 72, 153, 0.65);
+  }
+  .choice-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  /* ---- Generic button (nav / inline) ---- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: var(--radius-buttons);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    background: rgba(26, 32, 44, 0.6);
+    color: #f7fafc;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+  }
+  .btn:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(99, 102, 241, 0.6);
+  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary {
+    background: linear-gradient(90deg, #6366f1, #4f46e5);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: linear-gradient(90deg, #7174f5, #5b52ea); }
+  .btn-sm { padding: 6px 12px; font-size: 13px; }
+  .btn-icon { padding: 8px; }
+
+  /* ---- Pills ---- */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(26, 32, 44, 0.6);
+    border: 1px solid rgba(99, 102, 241, 0.2);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+
+  /* ---- Form fields ---- */
+  .field {
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(99, 102, 241, 0.25);
+    color: #f7fafc;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .field::placeholder { color: rgba(203, 213, 225, 0.45); }
+  .field:focus {
+    outline: none;
+    border-color: rgba(99, 102, 241, 0.7);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+  }
+  .field-code {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+}
+
+/* ---- Keyframes ---- */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+.animate-shake { animation: shake 0.2s ease-in-out; }
+
+@keyframes softPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.animate-soft-pulse { animation: softPulse 1.4s ease-in-out infinite; }
+
+@keyframes floatY {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.animate-float { animation: floatY 5s ease-in-out infinite; }
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-up { animation: fadeInUp 0.5s ease both; }
+
+@keyframes shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(99, 102, 241, 0.08) 25%,
+    rgba(99, 102, 241, 0.18) 50%,
+    rgba(99, 102, 241, 0.08) 75%
+  );
+  background-size: 800px 100%;
+  animation: shimmer 1.6s infinite linear;
+  border-radius: 8px;
+}
+
+/* ---- Reduced motion: disable decorative animation ---- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
